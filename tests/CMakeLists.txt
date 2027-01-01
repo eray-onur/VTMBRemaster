@@ -150,6 +150,7 @@ add_executable(openbl_tests
     test_perception.cpp
     test_ranged.cpp
     test_reactions.cpp
+    test_areas.cpp
     test_cops.cpp
     test_frenzy.cpp
     test_staking.cpp

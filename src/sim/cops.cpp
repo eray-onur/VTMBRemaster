@@ -1,6 +1,7 @@
 #include "openbl/sim/cops.hpp"
 
 #include "openbl/formats/path.hpp"
+#include "openbl/sim/area.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/world.hpp"
 
@@ -15,12 +16,6 @@ Entity* events_world(World& world) {
     return ids.empty() ? nullptr : world.entity(ids.front());
 }
 
-int safe_area(World& world) {
-    const auto spawn = world.find_by_class("worldspawn");
-    const Entity* ws = spawn.empty() ? nullptr : world.entity(spawn.front());
-    return ws ? static_cast<int>(ws->number("safearea", 0.0f)) : 0;
-}
-
 } // namespace
 
 void CopResponse::fire(World& world, std::string_view output, std::string_view parameter) {
@@ -32,7 +27,7 @@ void CopResponse::fire(World& world, std::string_view output, std::string_view p
 }
 
 void CopResponse::witnessed(World& world, int level, EntityId npc, const formats::Vec3& where) {
-    if (level <= 0 || safe_area(world) == 0) {
+    if (level <= 0 || area_type(world) == AreaType::Combat) {
         return; // Combat areas have no law.
     }
     // Hunters are on the player: the line, and no cops (0x1017ed03).

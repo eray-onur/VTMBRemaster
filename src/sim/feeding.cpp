@@ -6,6 +6,7 @@
 #include "openbl/sim/feeding.hpp"
 
 #include "openbl/formats/path.hpp"
+#include "openbl/sim/area.hpp"
 #include "openbl/sim/damage.hpp"
 #include "openbl/sim/npc.hpp"
 #include "openbl/sim/player.hpp"
@@ -362,6 +363,7 @@ void Player::bite(World& world) {
         return;
     }
     f.bitten = true;
+    f.unnoticed = feeds_unnoticed(world);
     // The victim's blood when full, against which its health falls.
     f.victim_full = std::max(them->stat("BloodPool") ? them->stat("BloodPool")->base : 0, 1);
     // The first pulse comes after (its blood + 1) x 0.15 + 0.3 seconds.

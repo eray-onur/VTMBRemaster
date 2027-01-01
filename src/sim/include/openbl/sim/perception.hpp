@@ -329,6 +329,9 @@ public:
     // Whether any NPC sees the player now (Obfuscate's ObfuscateCanInc
     // asks that none does).
     bool player_seen() const;
+    // Whether any, animals aside, has seen the player since `when` (each
+    // one's look tells the player: 0x1017ff40).
+    bool player_seen_since(const World& world, double when) const;
     // The sneak HUD's state now. Its threat is the server's stealth target
     // (0x101828b0): the nearest alive NPC hating the player whose enemy it
     // is not yet (here, one not fighting).

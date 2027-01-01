@@ -11,6 +11,7 @@
 #include "openbl/sim/reactions.hpp"
 
 #include "openbl/formats/path.hpp"
+#include "openbl/sim/area.hpp"
 #include "openbl/sim/damage.hpp"
 #include "openbl/sim/feeding.hpp"
 #include "openbl/sim/npc.hpp"
@@ -110,11 +111,7 @@ bool template_flag(const formats::CharTemplate& t, std::string_view key) {
     return std::atoi(std::string(formats::vdata_field(t.general, key)).c_str()) != 0;
 }
 
-int safe_area_of(World& world) {
-    const auto spawn = world.find_by_class("worldspawn");
-    const Entity* ws = spawn.empty() ? nullptr : world.entity(spawn.front());
-    return ws ? static_cast<int>(ws->number("safearea", 0.0f)) : 0;
-}
+int safe_area_of(World& world) { return static_cast<int>(area_type(world)); }
 
 // The player's Humanity moved by `delta` (its sign the kind), within
 // [0, its Max], with the message; nothing when already there.
@@ -387,6 +384,10 @@ void Reactions::sense(World& world) {
     const Player* p = world.player();
     const Character* me = p ? p->character() : nullptr;
     if (!p || !me || p->dead()) {
+        return;
+    }
+    // A feed nobody noticed begin stays unnoticed (feeds_unnoticed).
+    if (p->feeding_unnoticed()) {
         return;
     }
     const PlayerActs& acts = world.acts();

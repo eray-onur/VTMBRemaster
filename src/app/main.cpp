@@ -98,6 +98,7 @@
 #include "openbl/game/lasting_blood.hpp"
 #include "openbl/game/dust_motes.hpp"
 #include "openbl/sim/breakable_surf.hpp"
+#include "openbl/sim/area.hpp"
 #include "openbl/sim/beam.hpp"
 #include "openbl/sim/env_particle.hpp"
 #include "openbl/sim/light_dynamic.hpp"
@@ -2283,8 +2284,8 @@ public:
     // item_w_unarmed). With the empty hands, a flag left by an earlier
     // "dontunholster" (0x106e7e90) is cleared and nothing more; else the
     // command with no argument takes back the last weapon (SelectLastItem)
-    // unless the player is busy (0x101681a0, not traced in full: OpenBL
-    // never counts it busy), and "dontunholster" sets the flag. So a shop
+    // unless the player is busy (0x101681a0: busy, or in Elysium), and
+    // "dontunholster" sets the flag. So a shop
     // or a loot window opened with a weapon in hand puts it away and gives
     // it back as it closes, and one opened with the empty hands leaves them.
     // OpenBL's: the view stays as it is, both ways
@@ -2307,7 +2308,7 @@ public:
         }
         // The controller NPC counts too (it never classifies as 3): a prayer
         // of Bloodlines Prelude I's hunter makes it, then holsters.
-        if (!busy() && simulation_->player_controller() == sim::kNoEntity) {
+        if (!busy() && !sim::hands_barred(*simulation_) && simulation_->player_controller() == sim::kNoEntity) {
             // OpenBL's: with nothing held before, or that gone since, the
             // melee weapon chosen (the fists at first), where the original
             // does nothing.
@@ -2323,12 +2324,13 @@ public:
         }
     }
     // The player busy (0x101681a0), as far as OpenBL has the original's
-    // states: something in use (+0x1040: a lock being picked, a sign being
+    // states but Elysium (sim::hands_barred, which the crosshair does not ask
+    // about): something in use (+0x1040: a lock being picked, a sign being
     // read, a bomb being planted, a dance), or the view given to a camera or a
     // camera track (+0x19b4 with +0x1ec4, +0x19c0, +0x19cc). Not counted:
     // a script holding the player (+0xfe8), the controller NPC (+0x1db0,
     // unless it classifies as 3; holster_command asks for it), a barter or loot window (+0x1eb8) and
-    // the game rules' states (+0x49c 2, +0x4ac).
+    // the world's +0x4ac (a level change under way).
     bool busy() const {
         return simulation_->lockpicking() != sim::kNoEntity || simulation_->planting() != sim::kNoEntity ||
                simulation_->dancing() != sim::kNoEntity || simulation_->sign_in_use() != sim::kNoEntity ||
@@ -3012,7 +3014,7 @@ public:
         // behind an NPC that has not noticed the player, with a melee
         // weapon, the attack (or the use key) kills it in one move; the HUD
         // shows the offer meanwhile.
-        const bool may_stealth = !stealth_kill_.active() && !fighter_.current() && !knockdown_ && !beast &&
+        const bool may_stealth = !sim::hands_barred(*simulation_) && !stealth_kill_.active() && !fighter_.current() && !knockdown_ && !beast &&
                                  player.feeding() == sim::kNoEntity && !feed_animation_.active();
         const sim::StealthKillTarget stealth =
             may_stealth ? sim::find_stealth_victim(*simulation_, player, camera.yaw, !gun_ready_,
@@ -3106,6 +3108,9 @@ public:
         } else if (gun_ready_ && (click || (autofire && !simulation_->physics().carried()))) {
             // Along the view and its punch (0x10176520), or at the crosshair in third person.
             fire(player, shot_line(player, camera), click);
+        } else if (click && !fists_ && !gun_ready_ && sim::hands_barred(*simulation_)) {
+            // Elysium: nothing is taken in hand, and a line says so.
+            simulation_->infobar("Weapons_Not_Allowed"); // 0x1032dd24.
         } else if (click && !fists_ && last_held_.first == 2 && !player.on_ladder() && take_back_gun(player)) {
             // The empty hands' attack takes the last weapon back (item_w_unarmed's
             // ItemPostFrame, vampire.dll 0x103f54a0): a gun comes out here, a
@@ -3224,7 +3229,7 @@ public:
             }
         }
         if (!beast && command_down(input, "+feed") && !feed_refused_ && player.feeding() == sim::kNoEntity &&
-            !feed_animation_.active() && !fighter_.current() && !knockdown_) {
+            !feed_animation_.active() && !fighter_.current() && !knockdown_ && !sim::hands_barred(*simulation_)) {
             const sim::EntityId victim = sim::find_feed_victim(*simulation_, player, -camera.pitch, camera.yaw);
             if (victim != sim::kNoEntity && !begin_feed(player, victim)) {
                 feed_refused_ = true;
@@ -12809,6 +12814,10 @@ private:
             (!bare_hands(h.now.item) && (had == c.items.end() || had->second <= 0))) {
             return;
         }
+        if (weapon_barred(h.now.item)) { // Come to Elysium: put away (docs/scripting/areas.md).
+            last_held_ = {h.now.kind, h.now.item};
+            return;
+        }
         if (conversation_.npc != sim::kNoEntity) { // Begun already: given back as it ends.
             last_held_ = {h.now.kind, h.now.item};
             talk_take_back_ = true;
@@ -12840,6 +12849,12 @@ private:
             hold(kind, picked, player);
         }
     }
+    // Elysium keeps this weapon out of the player's hands.
+    bool weapon_barred(const std::string& item) const {
+        const auto& defs = simulation_->rules()->item_defs;
+        const auto def = defs.find(item);
+        return def != defs.end() && sim::weapon_barred(*simulation_, def->second.type);
+    }
     // Takes `picked` in hand as its menu's pick does (1 melee, F1: wielded;
     // 2 a gun, F2: readied; 3 clothes, F3: worn). `keep_view`: a gun leaves
     // the view as it is.
@@ -12847,6 +12862,10 @@ private:
         // What the character may not wield is not taken (CBasePlayer::
         // SelectItem, vampire.dll 0x100b80b1: with the claws out, nothing else).
         if ((kind == 1 || kind == 2) && player.character() && !player.character()->can_wield(picked)) {
+            return;
+        }
+        if ((kind == 1 || kind == 2) && weapon_barred(picked)) {
+            simulation_->infobar("Weapons_Not_Allowed"); // Weapon_CanSwitchTo, 0x1032dd24.
             return;
         }
         if (kind == 1 || kind == 2) {
@@ -12993,6 +13012,11 @@ public:
         }
         sim::Player& player = *who;
         const auto shown = c->shown_discipline();
+        if (shown && sim::discipline_barred(*simulation_, shown->discipline)) {
+            simulation_->infobar("Disciplines_Not_Allowed"); // 0x100d88ae.
+            std::cout << shown->discipline << ": not in Elysium\n";
+            return;
+        }
         const sim::Activation a = sim::activate_selected_discipline(*c, simulation_->allow_renewables());
         // Raised, not renewed: a renewal changes no level and runs no action.
         if (a == sim::Activation::Activated && shown) {
@@ -16895,9 +16919,7 @@ private:
         if (!victim || sim::dead(*victim) || (!on_player && !e)) {
             return;
         }
-        const auto spawn = simulation_->find_by_class("worldspawn");
-        const sim::Entity* ws = spawn.empty() ? nullptr : simulation_->entity(spawn.front());
-        const bool elysium = ws && ws->number("safearea", 0.0f) >= 2.0f;
+        const bool elysium = sim::in_elysium(*simulation_);
         // The player's shoving hurts none but those who fight them; and each
         // is hurt so once in a while alone.
         const bool shoved_friend =

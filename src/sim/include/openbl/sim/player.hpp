@@ -442,6 +442,9 @@ public:
     bool feeding_seductively() const { return feeding_ && feeding_->seductive; }
     // The feed under way is on a rat (grapple type 6): no blow ends it
     // (struck_while_feeding), and OpenBL lets no key let go of it either.
+    // The feed under way is one nobody noticed begin, in a safe area or
+    // Elysium (sim::feeds_unnoticed).
+    bool feeding_unnoticed() const { return feeding_ && feeding_->unnoticed; }
     bool feeding_rat() const { return feeding_ && feeding_->rat; }
     // Seconds from one pulse of the feed under way to the next
     // (m_flNextFeedDuration; the feeding bar drains a point over them); 0:
@@ -518,6 +521,8 @@ public:
     // The Holster input (CBaseCombatCharacter::InputHolster, vampire.dll
     // 0x1015f510: SelectItem item_w_unarmed; ch_dragon_1's elevator doors
     // send it as they open): asked of the game, which takes it once.
+    // (Elysium asks it too: area_changed.)
+    void request_holster() { holster_requested_ = true; }
     bool take_holster_request() { return std::exchange(holster_requested_, false); }
     // The held whisper, timed to the NPC line now given (CDialog::PlayWhisper,
     // 0x100e0a40, and 0x10182c40): half a second before the end of its voice
@@ -652,6 +657,7 @@ private:
         bool cannot_rat = false; // A rat under Fx_Cannot_Rat_Feed: its pulses give nothing.
         bool seductive = false;  // SeductiveFeed's embrace (StartGrappleAttack's type 2).
         bool bitten = false;     // The teeth are in (FeedBegin): the pulses run.
+        bool unnoticed = false;  // Nobody saw the player as they went in (feeds_unnoticed).
         // A commoner to a Ventrue; a Tramp; Has_Badblood (end_feed).
         bool commoner = false, tramp = false, bad_blood = false;
         int drunk = 0;       // The points gained (m_iFedBlood, +0x14a0): what vomiting costs.

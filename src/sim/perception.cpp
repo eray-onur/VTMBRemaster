@@ -725,6 +725,13 @@ bool Perception::player_seen() const {
     return std::any_of(awareness_.begin(), awareness_.end(), [](const auto& kv) { return kv.second.sees; });
 }
 
+bool Perception::player_seen_since(const World& world, double when) const {
+    return std::any_of(awareness_.begin(), awareness_.end(), [&](const auto& kv) {
+        const Entity* e = kv.second.seen_at >= 0 && kv.second.seen_at >= when ? world.entity(kv.first) : nullptr;
+        return e && !e->removed() && !scurrying_class(e->classname());
+    });
+}
+
 bool Perception::sees_place(World& world, EntityId npc, const formats::Vec3& place) {
     if (!world.rules() || !alive_npc(world, npc)) {
         return false;

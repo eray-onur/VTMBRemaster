@@ -45,6 +45,7 @@ add_library(openbl_sim
     triggers.cpp
     usables.cpp
     cops.cpp
+    area.cpp
     frenzy.cpp
     visage_radar.cpp
     group_rules.cpp

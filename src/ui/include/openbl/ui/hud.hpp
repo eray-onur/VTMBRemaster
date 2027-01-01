@@ -232,6 +232,8 @@ private:
     std::string partial_; // Text after the last newline, waiting for the rest of its line.
     float shown_health_ = -1; // The health bar's level, in percent (-1: not drawn yet).
     double bars_clock_ = 0;
+    int area_shown_ = -1;    // The area icon drawn (-1: none yet), and how far it is faded in.
+    float area_alpha_ = 1;
     float shown_blood_ = -1; // The blood bar's level, in points (-1: not drawn yet).
     int last_blood_ = 0;
     double blood_spent_ = -10; // When blood last went down.

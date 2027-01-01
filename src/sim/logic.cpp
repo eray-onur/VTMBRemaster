@@ -2,6 +2,7 @@
 // lights that scripts switch on and off, and NPC makers.
 
 #include "classes.hpp"
+#include "openbl/sim/area.hpp"
 #include "openbl/sim/damage.hpp"
 #include "openbl/sim/disciplines.hpp"
 #include "openbl/sim/perception.hpp"
@@ -523,8 +524,11 @@ public:
         };
         if (iequals(name, "SetSafeArea")) {
             const int level = std::clamp(std::atoi(std::string(parameter).c_str()), 0, 2);
-            if (Entity* ws = worldspawn()) {
+            // Another one than it was: the player's weapon and disciplines
+            // (0x1023ddc9 to 0x1023decf; docs/scripting/areas.md).
+            if (Entity* ws = worldspawn(); ws && static_cast<int>(area_type(world)) != level) {
                 ws->set_value("safearea", std::to_string(level));
+                area_changed(world);
             }
             return true;
         }

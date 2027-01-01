@@ -76,6 +76,7 @@ The other pages mark the same things as *OpenBL's*. A new difference in how the 
 | A rat's feed | Silent, though the game has the sounds for it | The sounds are played | [feeding.md](scripting/feeding.md#rats) |
 | **Hungry hearts** (agreed) | A heart is heard only while feeding on its owner | With 3 blood points or fewer, the hearts of the nearest people one could feed on are faintly heard from where they stand, through walls too. An option, on by default | [AUDIO.md](AUDIO.md#hungry-hearts) |
 | **A frenzy with the hands full** (agreed; Alternative Balancing) | A check during a feed or a stealth kill counts as resisted, and none comes for 120 s | It waits, and is rolled as soon as the player's hands are free | [frenzy.md](scripting/frenzy.md#hands-full) |
+| A feed nobody saw begin, in a safe area or Elysium | Everyone on the map stands still until it is over | They go on with what they were doing, and only do not notice | [areas.md](scripting/areas.md#a-feed-nobody-sees-begin) |
 | The Beast's choice of prey | Whoever it can reach, hates the player, or is in sight, before the nearest | The nearest; one it gets no closer to is let be for three seconds and the next taken | [frenzy.md](scripting/frenzy.md#openbl) |
 
 ## The camera and the controls

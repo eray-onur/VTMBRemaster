@@ -4,6 +4,7 @@
 #include "classes.hpp"
 
 #include "openbl/sim/advancement.hpp"
+#include "openbl/sim/area.hpp"
 #include "openbl/sim/camera_track.hpp"
 #include "openbl/sim/damage.hpp"
 #include "openbl/sim/feeding.hpp"
@@ -893,9 +894,7 @@ void World::advance(double seconds) {
 
 bool World::masquerade_violation(EntityId witness) {
     constexpr double kGrace = 300.0; // debug_masquerade_timer
-    const auto spawn = find_by_class("worldspawn");
-    const Entity* ws = spawn.empty() ? nullptr : entity(spawn.front());
-    if (!player_ || !ws || ws->number("safearea") == 0 || time_ < masquerade_grace_until_) {
+    if (!player_ || area_type(*this) == AreaType::Combat || time_ < masquerade_grace_until_) {
         return false;
     }
     masquerade_grace_until_ = time_ + kGrace;
@@ -2515,6 +2514,9 @@ Player& World::arrive(const LevelChange& change, Character character) {
         }
     }
     cops_.arrived(*this, change.cop_alert_left);
+    // (0x10170958, then 0x10170a0b.)
+    area_changed(*this);
+    announce_area(*this);
     // Arriving in the next map's door back must not take the player back.
     touch_volumes(false);
     touch();

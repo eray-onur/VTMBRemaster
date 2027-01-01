@@ -1,6 +1,7 @@
 #include "openbl/ui/hud.hpp"
 
 #include "openbl/formats/vdata.hpp"
+#include "openbl/sim/area.hpp"
 #include "openbl/sim/damage.hpp"
 #include "openbl/sim/disciplines.hpp"
 #include "openbl/sim/player.hpp"
@@ -321,12 +322,12 @@ void draw_time_bars(render::UiRenderer& ui, const sim::Character& c) {
     }
 }
 
-void draw_area_icon(render::UiRenderer& ui, int area) {
+void draw_area_icon(render::UiRenderer& ui, int area, float alpha) {
     const float h = ui.height();
     const float k = h * kFrameScale;
     const float size = kAreaIcon * k;
     const float cx = kTopRingX * k, cy = (kTopRingY - kHealth.up) * k;
-    ui.image(kAreaIcons[std::clamp(area, 0, 2)], {cx - size * 0.5f, cy - size * 0.5f, size, size});
+    ui.image(kAreaIcons[std::clamp(area, 0, 2)], {cx - size * 0.5f, cy - size * 0.5f, size, size}, UiColor{1, 1, 1, alpha});
 }
 
 } // namespace
@@ -471,10 +472,19 @@ void Hud::draw_bars(const sim::World& world, double now) {
         draw_bar(ui_, looks_, kHealth, false, low / 100.0f, tint, nullptr, {aggravated, UiColor::rgba8(255, 175, 26)}, false,
              {(high - low) / 100.0f, UiColor{tint.r, 1.0f, tint.b, tint.a}}, {}, 0, side_weapons_ ? lit : 0.0f);
         // The area the player is in, from the map's worldspawn.
-        const auto world_spawn = world.find_by_class("worldspawn");
-        const sim::Entity* ws = world_spawn.empty() ? nullptr : world.entity(world_spawn.front());
+        // Changed, the old one fades out in two seconds, then the new one in
+        // (client.dll 0x10051e38: 210 of alpha at 105 a second).
+        const int area_now = static_cast<int>(sim::area_type(world));
+        if (area_shown_ < 0) {
+            area_shown_ = area_now;
+        }
+        const float fade = static_cast<float>(seconds) * 0.5f;
+        area_alpha_ = std::clamp(area_alpha_ + (area_shown_ == area_now ? fade : -fade), 0.0f, 1.0f);
+        if (area_alpha_ <= 0.0f) {
+            area_shown_ = area_now;
+        }
         const InPart area(ui_, looks_, "area");
-        draw_area_icon(ui_, ws ? static_cast<int>(ws->number("safearea", 0.0f)) : 0);
+        draw_area_icon(ui_, area_shown_, area_alpha_);
     }
     // Full at 15, whatever the character's maximum. The bar moves towards the
     // blood a tenth of a point a frame (client.dll's CBloodBar, 0x1004cef8, at

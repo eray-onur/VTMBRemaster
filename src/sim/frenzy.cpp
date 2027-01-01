@@ -1,6 +1,7 @@
 #include "openbl/sim/frenzy.hpp"
 
 #include "openbl/formats/vdata.hpp"
+#include "openbl/sim/area.hpp"
 #include "openbl/sim/damage.hpp"
 #include "openbl/sim/feeding.hpp"
 #include "openbl/sim/player.hpp"
@@ -12,7 +13,11 @@
 namespace openbl::sim {
 namespace {
 
+// (0x1023b570.)
 bool no_frenzy_area(World& world) {
+    if (in_elysium(world)) {
+        return true;
+    }
     for (const char* cls : {"events_world", "worldspawn"}) {
         for (const EntityId id : world.find_by_class(cls)) {
             if (const Entity* e = world.entity(id); e && e->number("nofrenzyarea", 0.0f) != 0) {

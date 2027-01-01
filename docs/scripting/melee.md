@@ -735,10 +735,12 @@ A shop's and a loot window's opening sends `inven_holster dontunholster` (`clien
   - an entity in use (+0x1040): a lock being picked, a sign being read, a [bomb being planted](triggers.md#bomb-sites);
   - a barter or loot window (+0x1eb8, set by `0x1017c600` with `showbarter` and `showloot`);
   - the view given to a camera (+0x19b4 with +0x1ec4 above 0, `0x1017cf90`) or to a camera track (+0x19c0, `0x1017d280`; +0x19cc, `0x1017d460`);
-  - the game rules' +0x49c at 2, or their +0x4ac set (not identified).
+  - Elysium (the world's +0x49c at 2; [areas.md](areas.md)), or a level change under way (+0x4ac).
+
+  A player in a frenzy is never busy (`0x10175180`).
 - With `dontunholster`, it sets the flag.
 
-So a window opened with a gun in hand puts it away and gives it back unzoomed. One opened with the empty hands leaves them. A shop opened from a conversation finds the hands empty already, and the conversation's end brings the weapon back. *OpenBL's:* the busy test counts what OpenBL has of these: a lock, a sign or a bomb site in use, a camera override, and the controller NPC (its `Classify`, `0x103a4890`, gives 2, so it always counts). A script's hold, the windows (whose closing may reach the server before or after the window's flag is cleared) and the game rules' states are left out.
+So a window opened with a gun in hand puts it away and gives it back unzoomed. One opened with the empty hands leaves them. A shop opened from a conversation finds the hands empty already, and the conversation's end brings the weapon back. *OpenBL's:* the busy test counts what OpenBL has of these: a lock, a sign or a bomb site in use, a camera override, and the controller NPC (its `Classify`, `0x103a4890`, gives 2, so it always counts), and Elysium. A script's hold, the windows (whose closing may reach the server before or after the window's flag is cleared) and the level change are left out.
 
 #### Holstering
 

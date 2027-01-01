@@ -4,6 +4,7 @@
 #include "openbl/game/player_body.hpp"
 #include "openbl/game/saves.hpp"
 #include "openbl/game/session.hpp"
+#include "openbl/sim/area.hpp"
 #include "openbl/sim/npc.hpp"
 
 #include "openbl/formats/dlg.hpp"
@@ -207,9 +208,26 @@ void Session::start(std::string_view name, sim::Character character) {
     }
     dress_player(*map.world);
     patch(map);
+    if (map.name != "sp_genesisdevice_1") {
+        sim::announce_area(*map.world); // The player's Spawn (0x1016db9c).
+    }
     // (The box of character creation: the character comes later.)
     mod_events_->start_game(*map.world, map.name, mod_settings(), map.name != "sp_genesisdevice_1");
 }
+
+namespace {
+
+// A loaded game says where the player is, as an arrival does (0x101707c0).
+// *OpenBL's:* one saved in Elysium with a weapon out or a discipline in
+// force, as OpenBL before 2027 allowed, has them put away and ended.
+void loaded_area(sim::World& world) {
+    if (sim::in_elysium(world)) {
+        sim::area_changed(world);
+    }
+    sim::announce_area(world);
+}
+
+} // namespace
 
 void Session::give_player_character(sim::Character character) {
     sim::Player& player = current_->world->spawn_player();
@@ -943,6 +961,7 @@ std::array<float, 2> Session::load_save(std::span<const std::byte> data) {
     }
     dress_player(*m.world);
     patch(m);
+    loaded_area(*m.world);
     mod_events_->load_game(*m.world, m.name, mod_settings(), nullptr);
     return view;
 }
@@ -1037,6 +1056,7 @@ std::array<float, 2> Session::load_game(std::string_view text) {
     // Restored as a loaded game, not a level change: logic_auto fires
     // OnMapLoad only with spawnflag 2, switches keep their state.
     now->world->revisit(false);
+    loaded_area(*now->world);
     mod_events_->load_game(*now->world, now->name, mod_settings(), &*root);
     return {static_cast<float>(formats::number_of(*root, "pitch")), static_cast<float>(formats::number_of(*root, "yaw"))};
 }
