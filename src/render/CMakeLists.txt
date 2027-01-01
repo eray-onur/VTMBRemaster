@@ -15,6 +15,8 @@ add_library(openbl_render
     map_materials.cpp
     material_system.cpp
     particle_renderer.cpp
+    fire_air.cpp
+    fire_sparks.cpp
     prop_lighting.cpp
     prop_renderer.cpp
     beam_renderer.cpp
@@ -66,6 +68,10 @@ openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/particle_soft.hlsl
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/particle_soft.hlsl frag ps_soft openbl_particle_soft_ps)
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/particle_refract.hlsl frag ps_refract openbl_particle_refract_ps
                   ${PROJECT_SOURCE_DIR}/shaders/particle.hlsl)
+openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/fire_air.hlsl vert vs_smoke openbl_fire_air_smoke_vs)
+openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/fire_air.hlsl frag ps_smoke openbl_fire_air_smoke_ps)
+openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/fire_air.hlsl vert vs_spark openbl_fire_air_spark_vs)
+openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/fire_air.hlsl frag ps_spark openbl_fire_air_spark_ps)
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/beam.hlsl vert vs_main openbl_beam_vs)
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/beam.hlsl frag ps_main openbl_beam_ps)
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/shard.hlsl vert vs_main openbl_shard_vs)

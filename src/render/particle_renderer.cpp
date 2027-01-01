@@ -38,9 +38,6 @@ struct DecalsOf {
 
 // Particles per draw: 4 float4 each, within the shader-data limit.
 constexpr std::size_t kFloatsPerParticle = 20; // particle.hlsl's kStride x 4.
-// A bank of haze takes 63 parts in a hundred of its light at this distance
-// behind it, by eye (particle_soft.hlsl).
-constexpr float kHazeReach = 500.0f;
 constexpr std::size_t kMaxPerDraw = rhi::kMaxShaderDataSize / (kFloatsPerParticle * sizeof(float));
 
 struct PushConstants {
@@ -81,6 +78,10 @@ ParticleRenderer::ParticleRenderer(rhi::Device& device, const AssetSource& asset
             formats::Vec3 o{};
             std::istringstream(value(e, "origin")) >> o[0] >> o[1] >> o[2];
             sky_area_ = bsp.leafs[bsp.leaf_at(o)].area;
+            sky_origin_ = {o[0], o[1], o[2]};
+            if (const std::string scale = value(e, "scale"); !scale.empty()) {
+                sky_scale_ = std::max(static_cast<float>(std::atof(scale.c_str())), 1.0f);
+            }
         }
     }
     // Particles collide with lightmapped world faces (not displacements yet).
@@ -109,6 +110,11 @@ ParticleRenderer::ParticleRenderer(rhi::Device& device, const AssetSource& asset
         const std::string cls = value(e, "classname");
         if (cls != "env_particle" && cls != "func_particle") {
             continue;
+        }
+        if (!fire_air_ && value(e, "attach_type") == "11" && value(e, "active") != "1") {
+            // One a script may start: what a fire's needs, made now and not
+            // as it starts.
+            fire_air_ = std::make_unique<FireAir>(device_);
         }
         const bool named = std::find(shown.begin(), shown.end(), value(e, "targetname")) != shown.end();
         const bool on = value(e, "active") == "1" && value(e, "StartHidden") != "1";
@@ -496,8 +502,6 @@ void ParticleRenderer::update(float time, const std::array<float, 3>& eye) {
     // Each effect steps on its own (its own particles and random numbers;
     // the map it collides with is only read), on the workers.
     const float dt = time - time_;
-    const float out = !world_.outdoors || world_.outdoors(eye) ? 1.0f : 0.0f;
-    outdoors_ = outdoors_ < 0 ? out : out > outdoors_ ? std::min(outdoors_ + dt * 1.5f, out) : std::max(outdoors_ - dt * 1.5f, out);
     if (decal_handler_) {
         pending_decals_.resize(emitters_.size());
     }
@@ -509,6 +513,7 @@ void ParticleRenderer::update(float time, const std::array<float, 3>& eye) {
         em.made_ready = false;
         collect_quads(em); // Here, on the workers, and not as the first view is drawn.
     });
+    update_fire_air(eye, dt);
     if (decal_handler_) {
         for (std::vector<PendingDecal>& decals : pending_decals_) {
             for (const PendingDecal& d : decals) {
@@ -546,6 +551,18 @@ void ParticleRenderer::collect_translucent(const formats::BspDrawOrder& order, c
             continue;
         }
         collect_quads(em);
+        if (em.air > 0.0f) {
+            // All round the player, seen from indoors too: over everything
+            // else that is seen through, but what is drawn in the view.
+            TranslucentItem item;
+            item.slot = std::numeric_limits<std::uint32_t>::max();
+            item.distance = 1.0f;
+            item.source = source;
+            item.index = static_cast<std::uint32_t>(i);
+            out.push_back(item);
+            em.shown = true;
+            continue;
+        }
         if (em.made.empty()) {
             continue;
         }
@@ -636,11 +653,91 @@ float ParticleRenderer::soft_stretch(float width, float height) {
     return std::min(0.25f * std::max(std::fabs(width), std::fabs(height)), 32.0f);
 }
 
-bool ParticleRenderer::haze(float width, float height) {
-    return std::min(std::fabs(width), std::fabs(height)) >= 128.0f;
+float ParticleRenderer::filled(const std::string& name) {
+    const std::string file = lower(name);
+    const auto [it, fresh] = filled_.emplace(file, 1.0f);
+    if (fresh) {
+        if (const auto data = assets_.read("particles/" + file + ".tga")) {
+            try {
+                const auto image = formats::decode_tga(*data);
+                double sum = 0;
+                for (std::size_t p = 3; p < image.rgba.size(); p += 4) {
+                    sum += image.rgba[p];
+                }
+                it->second = static_cast<float>(sum / 255.0 / std::max<std::size_t>(image.rgba.size() / 4, 1));
+            } catch (const formats::FormatError&) { // (sprite() says so.)
+            }
+        }
+    }
+    return it->second;
+}
+
+void ParticleRenderer::update_fire_air(const std::array<float, 3>& eye, float dt) {
+    const float out = !world_.outdoors || world_.outdoors(eye) ? 1.0f : 0.0f;
+    outdoors_ = outdoors_ < 0.0f || dt <= 0.0f ? (outdoors_ < 0.0f ? out : outdoors_)
+                                               : outdoors_ + (out - outdoors_) * std::min(dt * 2.0f, 1.0f);
+    for (Emitter& em : emitters_) {
+        if (em.removed || em.placement.precipitation_bounds <= 0 || em.frame || em.skybox) {
+            em.air = 0.0f;
+            continue;
+        }
+        if (!em.burning_air) {
+            em.burning_air = std::any_of(em.made.begin(), em.made.end(), [&](const particles::ParticleQuad& q) {
+                return q.sprite && !q.normal_map &&
+                       fire_picture(q.width, q.height, filled(*q.sprite)) == FirePicture::Smoke;
+            });
+        }
+        if (em.burning_air) {
+            const float wanted = em.hidden || em.stopped ? 0.0f : 1.0f;
+            em.air += std::clamp(wanted - em.air, -dt * 0.4f, dt * 0.4f);
+        }
+    }
+}
+
+void ParticleRenderer::draw_fire_air(rhi::CommandList& cmd, const Emitter& em) {
+    FireAirFrame& f = air_frame_;
+    f.amount = em.air;
+    f.time = time_;
+    f.begins = FireAir::kIndoors * (1.0f - std::clamp(outdoors_, 0.0f, 1.0f));
+    f.blazes.clear();
+    f.sparks.clear();
+    for (const particles::ParticleQuad& q : em.made) {
+        scatter_sparks(q, fire_picture(q.width, q.height, filled(*q.sprite)),
+                         [&](const particles::Vec3& p) { return world_.outdoors && !world_.outdoors(p); }, f.sparks);
+    }
+    // What burns: the map's fires that are lit now, in the 3D skybox at the
+    // size and the place they stand for.
+    for (const Emitter& fire : emitters_) {
+        if (&fire == &em || fire.removed || fire.hidden || fire.stopped || fire.made.empty() || fire.frame ||
+            fire.placement.precipitation_bounds > 0 || lower(fire.definition).find("fire") == std::string::npos) {
+            continue;
+        }
+        Blaze b;
+        const float scale = fire.skybox ? sky_scale_ : 1.0f;
+        for (std::size_t k = 0; k < 3; ++k) {
+            b.origin[k] = fire.skybox ? (fire.origin[k] - sky_origin_[k]) * scale : fire.origin[k];
+        }
+        b.size = 130.0f * std::min(scale, 6.0f);
+        b.origin[2] += b.size;
+        b.strength = fire.skybox ? 0.6f : 1.0f; // (Three stand close together there.)
+        f.blazes.push_back(b);
+    }
+    const auto& eye = pass_eye_;
+    const auto distance = [&](const Blaze& b) {
+        return std::hypot(b.origin[0] - eye[0], b.origin[1] - eye[1], b.origin[2] - eye[2]);
+    };
+    std::sort(f.blazes.begin(), f.blazes.end(), [&](const Blaze& a, const Blaze& b) { return distance(a) < distance(b); });
+    if (!fire_air_) {
+        fire_air_ = std::make_unique<FireAir>(device_);
+    }
+    fire_air_->draw(cmd, pass_view_projection_, pass_eye_, pass_fog_, *pass_depth_, f);
 }
 
 void ParticleRenderer::draw_translucent_item(rhi::CommandList& cmd, std::uint32_t index) {
+    if (pass_depth_ && index < emitters_.size() && emitters_[index].air > 0.0f) {
+        draw_fire_air(cmd, emitters_[index]);
+        return;
+    }
     draw_quads(cmd, index, nullptr);
 }
 
@@ -701,8 +798,8 @@ void ParticleRenderer::draw_quads(rhi::CommandList& cmd, std::uint32_t index, co
     pc.fog[3] = pass_fog_.mode();
     pc.eye[3] = pass_fog_.water_z;
     // Neither those drawn in the view nor falling rain fade (OpenBL's soft particles).
-    const bool soft = !behind && pass_depth_ && !emitters_[index].frame;
-    const bool falling = emitters_[index].placement.precipitation_bounds > 0;
+    const bool soft = !behind && pass_depth_ && !emitters_[index].frame &&
+                      emitters_[index].placement.precipitation_bounds <= 0;
     cmd.set_pipeline(behind ? *refract_pipeline_
                      : emitters_[index].frame ? *view_pipeline_
                      : soft                   ? *soft_pipeline_
@@ -740,16 +837,14 @@ void ParticleRenderer::draw_quads(rhi::CommandList& cmd, std::uint32_t index, co
             const bool flat = q.normal[0] != 0 || q.normal[1] != 0 || q.normal[2] != 0;
             const auto& axis = flat ? q.normal : q.velocity;
             // One lying on a surface does not fade into it.
-            const float stretch = !soft || flat ? 0.0f
-                                  : falling     ? (haze(q.width, q.height) ? -kHazeReach : 0.0f)
-                                                : soft_stretch(q.width, q.height);
+            const float stretch = soft && !flat ? soft_stretch(q.width, q.height) : 0.0f;
             const particles::Vec3 at = particles::toward_eye(q.position, eye, q.depth_offset);
             const std::array<float, kFloatsPerParticle> record{at[0], at[1], at[2], q.width * aspect_w,
                                        q.height * aspect_h, q.rotation,
                                        flat ? 2.0f : q.align ? 1.0f : 0.0f, q.refract, q.color[0], q.color[1], q.color[2],
                                        q.mask, axis[0], axis[1], axis[2],
                                        stretch,
-                                       stretch > 2.0f ? water_under(at, stretch * 3.0f) : -1e9f, std::max(outdoors_, 0.0f), 0.0f,
+                                       stretch > 2.0f ? water_under(at, stretch * 3.0f) : -1e9f, 0.0f, 0.0f,
                                        0.0f};
             data_.insert(data_.end(), record.begin(), record.end());
             ++end;

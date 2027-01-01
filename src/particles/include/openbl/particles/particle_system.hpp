@@ -118,6 +118,7 @@ struct ParticleQuad {
     const std::string* normal_map = nullptr; // A refracting particle's normal map (as `sprite`), or null.
     float refract = 0;                 // Its `refract` now: how far it bends what is behind.
     float depth_offset = 0;            // Its definition's Depth_offset (toward_eye).
+    std::uint32_t id = 0;              // The particle's own, as long as it lives.
 };
 
 // Where a particle at `at` is drawn: its Depth_offset nearer the eye along the

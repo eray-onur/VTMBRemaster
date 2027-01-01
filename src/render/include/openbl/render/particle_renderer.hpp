@@ -8,6 +8,7 @@
 #include "openbl/formats/draw_order.hpp"
 #include "openbl/formats/visibility.hpp"
 #include "openbl/particles/particle_system.hpp"
+#include "openbl/render/fire_air.hpp"
 #include "openbl/render/fog.hpp"
 #include "openbl/render/asset_source.hpp"
 #include "openbl/render/translucent.hpp"
@@ -108,11 +109,6 @@ public:
     float water_under(const particles::Vec3& at, float reach) const;
     // How far before a surface a particle this wide and high starts to fade.
     static float soft_stretch(float width, float height);
-    // Of what falls or hangs about the player (precipitation), whether one
-    // is haze and not rain, snow or ash, which are small, and do not fade:
-    // a bank of it (the burning park's, 600 units high) would end on a
-    // slope in a line that wanders with the player.
-    static bool haze(float width, float height);
     void draw_translucent_item(rhi::CommandList& cmd, std::uint32_t index);
     // Refracting particles (a definition with `normal`:
     // docs/PARTICLES.md#refracting) are left out of the translucent pass,
@@ -159,10 +155,16 @@ private:
         formats::Vec3 lo{}, hi{};
         std::vector<std::uint32_t> leaves;
         bool made_ready = false;
+        // It falls round the player and holds banks of smoke: a burning
+        // forest's air, drawn by fire_air_ with Soft Particles on (OpenBL's;
+        // docs/RENDERING.md#fire-air), this much of it, 0 to 1.
+        bool burning_air = false;
+        float air = 0.0f;
     };
-    // How far the player is outdoors, 0 to 1, eased as they go in and out:
-    // whether a bank of haze is all about them (particle_soft.hlsl).
-    float outdoors_ = -1; // Not looked at yet.
+    // How much of a sprite's picture is filled, 0 to 1 (its mean alpha).
+    float filled(const std::string& name);
+    void update_fire_air(const std::array<float, 3>& eye, float dt);
+    void draw_fire_air(rhi::CommandList& cmd, const Emitter& em);
     // Makes `em`'s particles ready to draw, carried out of its view frame if it has one.
     void collect_quads(Emitter& em) const;
     // Its made particles carried out of its view frame (a no-op without one).
@@ -175,6 +177,12 @@ private:
     bool in_skybox(const particles::Vec3& at) const;
     const formats::BspFile* bsp_ = nullptr; // Null without a map.
     std::optional<std::uint16_t> sky_area_; // Unset: no sky_camera.
+    particles::Vec3 sky_origin_{};          // The sky_camera's, and its scale.
+    float sky_scale_ = 1.0f;
+    std::unique_ptr<FireAir> fire_air_;     // Made when first drawn.
+    FireAirFrame air_frame_;
+    std::unordered_map<std::string, float> filled_; // By lowercase name.
+    float outdoors_ = -1.0f; // How far the player is outdoors, 0 to 1, eased; -1: not looked at yet.
     particles::ParticleLibrary library_;
     particles::ParticleWorld world_; // Collisions and open sky, from the map.
     std::function<void(const std::string&, const particles::Vec3&, const particles::Vec3&)> decal_handler_;

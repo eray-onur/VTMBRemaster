@@ -1137,9 +1137,17 @@ Off, the ring is never read and the picture is the original's filtering. Capture
 
 Test: `tests/test_lightmap_ring.cpp`.
 
-## Haze
+## Fire air
 
-Some effects that fall round the player are not drops but banks of smoke: pictures 128 units and more across (`ParticleRenderer::haze`), as the fire's in Griffith Park. Drawn as plain pictures, each cuts the ground in a line that wanders as the picture drifts, and with soft edges the line only blurs. *OpenBL's* (since 2027-01-01, with [Soft Particles](#soft-particles)): outdoors such a picture is weighed as a fog is, by how far away what is seen through it lies: 63 parts in a hundred at 500 units (`kHazeReach`), more beyond, next to none close by. Indoors it is a picture like any other with a soft edge; the change takes two thirds of a second. Code: `shaders/particle_soft.hlsl`, `src/render/particle_renderer.cpp`.
+*OpenBL's* (since 2027-01-01, with [Soft Particles](#soft-particles); off, or in the Original Look, the effect is drawn as the game has it). The fire in Griffith Park hangs an effect round the player (`sp_observatory_2_ash_emitter`): smoke in pictures 600 by 1800 units, ash in pictures of a few dots on nothing, and embers of 2 to 5 units. Some 33 of the first and 130 of the second are there at a time, each over much of the view. At 2560 x 1600 and 8x that cost 5 to 6 ms a frame and laid an even orange over everything, the burning trees included; the embers near the eye were pink blobs. It is the only effect of its kind in the game's maps and the installed mods'. In its place:
+
+- **Which effect** (`ParticleRenderer::update_fire_air`, `render::fire_picture`): one that falls round the player and has pictures 64 units and more across that are filled; as wide but under 3% filled, a picture is a handful of ash. The effect itself runs on as before, so the map's scripts and saves switch this with it; it comes and goes over 2.5 s.
+- **Smoke** (`shaders/fire_air.hlsl`, `ps_smoke`), drawn once over the view, by how far away what is seen lies. An even haze; four sheets of smoke 110, 320, 850 and 2100 units off, read from noise fixed in the world that drifts and rises, each there only where the view reaches past it; and the light the fires throw into the air. It takes light away as well as adding it, so the stars go and smoke stands dark before the glow.
+- **The fires' light:** the map's own fire effects that burn now, those of the 3D skybox at the size and place they stand for. Each lights the air along the line of sight (even air round a point of light, whose sum is an arc tangent), as far as the line goes, so a trunk or a rock stands dark before it.
+- **Embers and ash** (`render::scatter_sparks`): five embers for each of the effect's, glowing points of 0.3 to 1 unit with a faint halo, never thinner than a pixel and a half; nine flakes for each handful, tumbling, lit by the fires. Carried about by eddies, faded out close to the eye, and none indoors.
+- **Indoors** the smoke begins 900 units off: none in the room, and still there outside the door.
+
+**Checked** (at the owner's settings, 2560 x 1600, 8x, off the screen, from -1200 -900 250 towards the fire): a frame took 7.1 ms of GPU time without the fire, 14.8 with it before and 9.7 now; the translucent pass 6.5 before and 1.4 now. The map's own trigger, with and without the Unofficial Patch, a room inside, the first moments outdoors after it, and frames a tenth of a second apart. *Not seen:* the whole fight played, and the forest through an open door from inside. Until the evening of 2027-01-01 a first attempt weighed the large pictures as a fog and took the ash's for smoke as well, drawn over everything: most of the cost. Test: `tests/test_fire_air.cpp`.
 
 ## Soft particles
 

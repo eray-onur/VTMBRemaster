@@ -652,6 +652,7 @@ void ParticleSystem::collect(std::vector<ParticleQuad>& out) const {
             }
         }
         q.depth_offset = p.def->depth_offset;
+        q.id = static_cast<std::uint32_t>(p.id);
         out.push_back(q);
     }
 }
