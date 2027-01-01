@@ -22,9 +22,11 @@ inline bool in_elysium(const World& world) { return area_type(world) == AreaType
 // is put away and every discipline in force ends; in a safe area Celerity and
 // Protean end (stats.txt's 3 and 11).
 void area_changed(World& world);
-// The line that says where one has arrived (0x1017faa0): "You have entered a
-// safe area.", or that the cops are still looking for the player.
-void announce_area(World& world);
+// As the player arrives on a map, the line that the cops are still looking for
+// them (0x1017faa0). *OpenBL's, agreed:* it shows. The original sends it, or
+// "You have entered a safe area." and the like, but on arrival no such line
+// reaches the screen (docs/scripting/areas.md); those are left out.
+void announce_cops(World& world);
 
 // Elysium's rules for the player's hands (0x101681a0, as far as the area
 // goes): no weapon is taken in hand (Weapon_CanSwitchTo, 0x1032db60), the

@@ -37,26 +37,10 @@ void area_changed(World& world) {
     }
 }
 
-void announce_area(World& world) {
+void announce_cops(World& world) {
     const Player* player = world.player();
-    if (!player || !player->character()) {
-        return;
-    }
-    if (world.cops().pursuing() > 0 || world.cops().heightened()) {
+    if (player && player->character() && (world.cops().pursuing() > 0 || world.cops().heightened())) {
         world.infobar("Area_Type_CopAlert");
-        return;
-    }
-    // Without their sounds (the owner's wish: too much at every door).
-    switch (area_type(world)) {
-    case AreaType::Combat:
-        world.infobar_silent("Area_Type_Combat");
-        break;
-    case AreaType::Safe:
-        world.infobar_silent("Area_Type_Safe");
-        break;
-    case AreaType::Elysium:
-        world.infobar_silent("Area_Type_Elysium");
-        break;
     }
 }
 

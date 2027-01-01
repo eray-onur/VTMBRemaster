@@ -145,7 +145,7 @@ TEST_CASE("Areas integration: what Elysium bars: weapons but the hidden ones, di
     CHECK(sim::hands_barred(w));
 }
 
-TEST_CASE("Areas integration: the line that says where one has come") {
+TEST_CASE("Areas integration: no line says where one has come, one that the cops are after one") {
     const auto dir = test::game_dir();
     if (!dir) {
         MESSAGE("OPENBL_GAME_DIR not set; skipping");
@@ -153,23 +153,18 @@ TEST_CASE("Areas integration: the line that says where one has come") {
     }
     Hub h(*dir);
     sim::World& w = *h.w;
-    CHECK(has(h.first_lines, "Area_Type_Safe")); // As the game begins.
-    h.set_area("0");
-    sim::announce_area(w);
-    CHECK(h.lines() == std::vector<std::string>{"Area_Type_Combat"});
-    h.set_area("2");
-    sim::announce_area(w);
-    CHECK(h.lines() == std::vector<std::string>{"Area_Type_Elysium"});
-    // They come without their sounds (agreed); the cops' line, as others, has its own.
-    const auto heard = [&](std::string_view name) {
-        return std::any_of(w.sounds().begin(), w.sounds().end(), [&](const auto& s) { return s.second.path.find(name) != std::string::npos; });
-    };
-    CHECK_FALSE(heard("Area_Type_"));
-    w.infobar("Area_Type_CopAlert");
-    CHECK(heard("Area_Type_CopAlert"));
+    for (const std::string& line : h.first_lines) { // As the game begins.
+        CHECK_FALSE(line.starts_with("Area_Type_"));
+    }
+    sim::announce_cops(w);
+    CHECK(h.lines().empty());
+    w.cops().arrived(w, 20); // On the alert still, from the last map.
+    REQUIRE(w.cops().heightened());
+    (void)h.lines();
+    sim::announce_cops(w);
+    CHECK(h.lines() == std::vector<std::string>{"Area_Type_CopAlert"});
     // Every line is one the game has.
-    for (const char* line : {"Area_Type_Combat", "Area_Type_Safe", "Area_Type_Elysium", "Area_Type_CopAlert",
-                             "Weapons_Not_Allowed", "Disciplines_Not_Allowed"}) {
+    for (const char* line : {"Area_Type_CopAlert", "Weapons_Not_Allowed", "Disciplines_Not_Allowed"}) {
         CAPTURE(line);
         CHECK(w.rules()->infobar_type(line));
     }

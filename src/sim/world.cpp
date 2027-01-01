@@ -2565,7 +2565,7 @@ Player& World::arrive(const LevelChange& change, Character character) {
     cops_.arrived(*this, change.cop_alert_left);
     // (0x10170958, then 0x10170a0b.)
     area_changed(*this);
-    announce_area(*this);
+    announce_cops(*this);
     // Arriving in the next map's door back must not take the player back.
     touch_volumes(false);
     touch();

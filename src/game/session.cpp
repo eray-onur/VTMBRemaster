@@ -229,23 +229,20 @@ void Session::start(std::string_view name, sim::Character character) {
     }
     dress_player(*map.world);
     patch(map);
-    if (map.name != "sp_genesisdevice_1") {
-        sim::announce_area(*map.world); // The player's Spawn (0x1016db9c).
-    }
     // (The box of character creation: the character comes later.)
     mod_events_->start_game(*map.world, map.name, mod_settings(), map.name != "sp_genesisdevice_1");
 }
 
 namespace {
 
-// A loaded game says where the player is, as an arrival does (0x101707c0).
+// A loaded game says if the cops are after the player, as an arrival does (0x101707c0).
 // *OpenBL's:* one saved in Elysium with a weapon out or a discipline in
 // force, as OpenBL before 2027 allowed, has them put away and ended.
 void loaded_area(sim::World& world) {
     if (sim::in_elysium(world)) {
         sim::area_changed(world);
     }
-    sim::announce_area(world);
+    sim::announce_cops(world);
 }
 
 } // namespace

@@ -1371,7 +1371,7 @@ public:
         bool filter_multiple = false, reset_timer = false;
         int r = 230, g = 230, b = 255;
     };
-    void infobar(std::string_view name, int index, std::string_view detail = {}, bool sound = true);
+    void infobar(std::string_view name, int index, std::string_view detail = {});
     // The same, the type's place in infobartypes.txt its index. `detail` is
     // the text of a Passed_Str type, what follows the string of the others
     // (a Data type's number).
@@ -1380,9 +1380,6 @@ public:
     // (Obfuscate's failures, UIHudObfFeedbackStrs' "Level Two Obfuscate
     // Failed: " before the type's string).
     void infobar_text(std::string_view name, std::string text);
-    // OpenBL's: the same without its sound (announce_area).
-    void infobar_silent(std::string_view name) { infobar(name, infobar_index(name), {}, false); }
-    int infobar_index(std::string_view name) const; // In infobartypes.txt; -1: none.
     // OpenBL's: a line of a mod's own (docs/MODS.md#events), silent.
     void notice(std::string text);
     // OpenBL's: for the next `seconds` of this map's time the centred

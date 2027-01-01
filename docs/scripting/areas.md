@@ -23,9 +23,11 @@ The Unofficial Patch has 16 maps that are Elysium, the Clan Quest Mod 26.
 - **Safe:** Celerity and Protean end (`0x10147a30` with 3 and 11, their places in `stats.txt`). The weapon stays.
 - **Combat:** nothing.
 
-**The line.** As a game starts, at each level change and as a saved game is loaded, a line at the top says where the player is (`0x1017faa0`): "You have entered a combat area.", "a safe area." or "elysium." (`infobartypes.txt`'s `Area_Type_Combat`, `_Safe`, `_Elysium`). While cops hunt the player or are on the alert for them it is "The cops are still looking for you." (`Area_Type_CopAlert`) in its place. An area that changes about the player says nothing. Code: `sim::announce_area`.
+**The line.** As a game starts, at each level change and as a saved game is loaded, `vampire.dll` sends a line that says where the player is (`0x1017faa0`): "You have entered a combat area.", "a safe area." or "elysium." (`infobartypes.txt`'s `Area_Type_Combat`, `_Safe`, `_Elysium`). While cops hunt the player or are on the alert for them it is "The cops are still looking for you." (`Area_Type_CopAlert`) in its place.
 
-*OpenBL's, agreed 2027-01-01:* the lines of the three kinds come without their sounds (`Interface/Infobar/Area_Type_Combat.wav` and the others), which the original plays at every level change. The line about the cops keeps its own.
+The three do not reach the player, nor do their sounds (`Interface/Infobar/Area_Type_Combat.wav` and the others). In recordings of the original no such line shows after the level changes and loads (into `sp_giovanni_1`, two in `trade_physics_onequest.mp4`, those of the prologue), though a line stays 12 seconds, and the sounds are not in their audio, where the quest log's are found plainly. Why is not known for certain; probably the message is sent before the client is in the game. OpenBL showed the lines, with their sounds, for some hours on 2027-01-01, and has neither since.
+
+*OpenBL's, agreed:* the line about the cops shows, with its sound, at a level change and as a saved game is loaded. In the original it is sent at the same moment as the others, so it is taken not to show there; no recording has the case. Code: `sim::announce_cops`.
 
 *OpenBL's:* a game saved in Elysium with a weapon in hand or a discipline on, which was possible before 2027-01-01, puts them away and ends them as it is loaded.
 

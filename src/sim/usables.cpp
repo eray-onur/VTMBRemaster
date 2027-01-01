@@ -1037,16 +1037,18 @@ std::string icon_material(int n) {
 
 } // namespace
 
-int World::infobar_index(std::string_view name) const {
-    for (std::size_t i = 0; rules_ && i < rules_->infobar_types.size(); ++i) {
-        if (iequals(rules_->infobar_types[i].internal_name, name)) {
-            return static_cast<int>(i);
+void World::infobar(std::string_view name, std::string_view detail) {
+    int index = -1;
+    if (rules_) {
+        for (std::size_t i = 0; i < rules_->infobar_types.size(); ++i) {
+            if (iequals(rules_->infobar_types[i].internal_name, name)) {
+                index = static_cast<int>(i);
+                break;
+            }
         }
     }
-    return -1;
+    infobar(name, index, detail);
 }
-
-void World::infobar(std::string_view name, std::string_view detail) { infobar(name, infobar_index(name), detail); }
 
 void World::notice(std::string text) {
     InfobarMessage m;
@@ -1063,7 +1065,7 @@ void World::infobar_text(std::string_view name, std::string text) {
     }
 }
 
-void World::infobar(std::string_view name, int index, std::string_view detail, bool sound) {
+void World::infobar(std::string_view name, int index, std::string_view detail) {
     const formats::InfobarType* type = rules_ ? rules_->infobar_type(name) : nullptr;
     if (type && type->disabled) {
         return;
@@ -1071,7 +1073,7 @@ void World::infobar(std::string_view name, int index, std::string_view detail, b
     if (type && !type->hud_msg && time_ < notices_hushed_until_) {
         return; // A session's first moments (hush_notices; OpenBL's).
     }
-    if (player_ && sound) {
+    if (player_) {
         play_sound(player_->id(), "Interface/Infobar/" + std::string(name) + ".wav", 1.0f, 0);
     }
     std::string text;
