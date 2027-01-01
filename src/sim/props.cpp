@@ -501,13 +501,7 @@ private:
         fire_output(world, "OnBreak", breaker);
         spawn_prop_gibs(world, *this, breaker);
         if (const std::string_view params = value("explosion_params"); !params.empty()) {
-            formats::Vec3 middle = position();
-            if (const auto box = world.prop_box(id())) {
-                for (int k = 0; k < 3; ++k) {
-                    middle[k] = (box->first[k] + box->second[k]) * 0.5f;
-                }
-            }
-            world.explode(params, middle, id());
+            world.explode(params, world.world_center(id()), id());
         }
         world.remove(id());
     }
@@ -1202,8 +1196,7 @@ private:
         spawn_gibs(world);
         // Its explosion: the params_explosion named, set off at its middle.
         if (const std::string_view params = value("explosion_params"); !params.empty()) {
-            const PhysicsProps::Body* b = world.physics().body(id());
-            world.explode(params, b ? formats::Vec3{b->x[0], b->x[1], b->x[2]} : position(), id());
+            world.explode(params, world.world_center(id()), id());
         }
         world.remove(id());
     }
@@ -1600,7 +1593,7 @@ public:
 private:
     void impact(World& world) {
         PhysicsProps& physics = world.physics();
-        const formats::Vec3 at = position();
+        const formats::Vec3 at = world.abs_origin(id());
         const int flags = spawnflags();
         const auto middle = [&](EntityId id) {
             if (const PhysicsProps::Body* b = physics.body(id)) {
@@ -1898,7 +1891,7 @@ private:
             const auto index = static_cast<std::size_t>(std::strtoul(std::string(model.substr(1)).c_str(), nullptr, 10));
             if (index < world.bsp().models.size()) {
                 const auto& m = world.bsp().models[index];
-                const formats::Vec3 at = position();
+                const formats::Vec3 at = world.abs_origin(id());
                 return std::pair{formats::Vec3{m.mins[0] + at[0], m.mins[1] + at[1], m.mins[2] + at[2]},
                                  formats::Vec3{m.maxs[0] + at[0], m.maxs[1] + at[1], m.maxs[2] + at[2]}};
             }
@@ -1928,7 +1921,7 @@ public:
         if (!iequals(name, "Explode")) {
             return Entity::input(world, name, parameter, activator, caller);
         }
-        world.explode(value("explosion_params"), position(), id());
+        world.explode(value("explosion_params"), world.abs_origin(id()), id());
         if (spawnflags() & 1) {
             world.remove(id());
         }
@@ -1962,7 +1955,7 @@ public:
     void explode(World& world) {
         const float magnitude = number("magnitude"), radius = number("radius");
         const float reach = radius > 0 ? radius : magnitude * 2.5f;
-        const formats::Vec3 at = position();
+        const formats::Vec3 at = world.abs_origin(id());
         const std::string_view target = value("targetentityname");
         std::vector<EntityId> found;
         if (!target.empty()) {
@@ -2302,8 +2295,7 @@ private:
         fire_output(world, "OnBreak", breaker_);
         spawn_prop_gibs(world, *this, breaker_);
         if (const std::string_view params = value("explosion_params"); !params.empty()) {
-            const PhysicsProps::Body* b = world.physics().body(id());
-            world.explode(params, b ? b->x : position(), id());
+            world.explode(params, world.world_center(id()), id());
         }
         world.remove(id());
     }

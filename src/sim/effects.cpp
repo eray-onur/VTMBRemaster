@@ -299,7 +299,7 @@ private:
         // VectorAngles of the way it flies.
         const float yaw = std::atan2(dir[1], dir[0]) / kRad;
         const float pitch = -std::atan2(dir[2], std::hypot(dir[0], dir[1])) / kRad;
-        const formats::Vec3 at = position();
+        const formats::Vec3 at = world.abs_origin(id());
         char origin_text[96], angles_text[96];
         std::snprintf(origin_text, sizeof origin_text, "%g %g %g", at[0], at[1], at[2]);
         std::snprintf(angles_text, sizeof angles_text, "%g %g 0", pitch, yaw);
@@ -384,7 +384,7 @@ public:
         const bool start = iequals(name, "StartShake");
         if (start || iequals(name, "StopShake")) {
             World::Shake shake;
-            shake.origin = origin();
+            shake.origin = world.abs_origin(id()); // GetAbsOrigin (0x10102e3c): a lift's goes with it.
             shake.amplitude = amplitude_;
             shake.frequency = frequency_;
             shake.duration = number("duration");

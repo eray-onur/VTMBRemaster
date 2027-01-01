@@ -9,6 +9,7 @@
 //
 //   wait SECONDS            map NAME [SECONDS]     until that map runs
 //   go X Y Z [YAW [PITCH]]  put the player there   look NAME   face an entity
+//   walk X Y Z [SECONDS]    go there on foot, by the map's graph; the use key at what stops it
 //   near NAME [DISTANCE [YAW]]   stand before it, on the side it faces (or YAW), facing it
 //   press KEY               a key or mouse button, by the original's name
 //   hold KEY[+KEY] SECONDS        use        press the use button
@@ -26,11 +27,13 @@
 
 #include "camera.hpp"
 
+#include "openbl/game/nav.hpp"
 #include "openbl/game/session.hpp"
 #include "openbl/platform/window.hpp"
 
 #include <filesystem>
 #include <functional>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
@@ -61,6 +64,7 @@ private:
 
     void next();
     void fail(const std::string& why);
+    void walk(const Step& s, bool first, float dt, sim::World& world, const std::string& map, Camera& camera, platform::Input& input);
     void talk(game::Dialogue& d, float dt, platform::Input& input);
 
     std::vector<Step> steps_;
@@ -76,6 +80,14 @@ private:
     std::uint64_t picked_ = 0;
     std::string given_;     // The reply pressed for, until the conversation takes it.
     bool talking_ = false;  // A conversation has been since the last talk step.
+    // The walk step: the map's graph, the way, and where it was a moment ago.
+    std::optional<game::NavGraph> graph_;
+    std::string graph_map_;
+    std::vector<formats::Vec3> way_;
+    std::size_t way_at_ = 0;
+    formats::Vec3 was_at_{};
+    float since_moved_ = 0.0f;
+    int stuck_ = 0;
 };
 
 } // namespace openbl::app

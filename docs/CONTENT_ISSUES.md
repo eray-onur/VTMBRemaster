@@ -207,6 +207,7 @@ Method: for every output (`target,input,…`), the target was checked case-insen
 | la_bradbury_2 | `doorbreak7a`, `doorbreak8aaa`, `doorbreak12aa` (PlaySound); `f2_impact_1a`, `f2_convert_1a`, … ; unhides of `f1_h_feed_vessel_2`, `f2_m_ghoul_6`, `f2_m_ghoul_9`, `f2_m_protean_1`, `f2_r_ghoul_1/3`, `f4_h_feed_vessel_1/3`, … | Some door-bash sounds and impacts are missing, and some scripted ghouls and feeding vessels never appear. |
 | sp_tutorial_1 | `sSabbat_howl_4` → `sound_howl`; `logic_gunfire` → `sound_combat_4`; `logic_raid_2` → `explosion`, `logic_sheriff`; `logic_raid` → `logic_sabbat_outside`; `cam_focus_1/3`, `cam_track_1` | Missing howl and gunfire sounds and raid-cutscene cues. |
 | la_ventruetower_2 | `bomb_guy_upstairs` → `thug_7` (StartPlayerDialogRemote) | The upstairs bomb-guy remote dialogue never starts. |
+| la_ventruetower_1b | `repel_2c` → `repel_3c` (its next script) | The last script of the commando on the third rope is named `repel_3`, as the first's is, so it is not his next. |
 | sm_hub_1 | `chunk_dominated` OnEndSequence → `chunkaa` (StartPlayerDialog); logic_auto → `jenny_cries` (BeginSequence); `Knox` OnDialogEnd → `knox_shield` | Chunk's post-domination line, Jenny's crying sequence and Knox's shield do not happen. |
 | sp_giovanni_2a / 2b | `prop_doorknob` OnSkillAttemptBegin → `guard1`, `guard7` (StartPlayerDialog) | Lock-picking in front of guards does not trigger their challenge dialogue. |
 | ch_temple_3 | `guard_patrol_north` OnFoundEnemy → `guard_room_hidden` (ScriptUnhide) | Alarm reinforcements never appear. |
@@ -231,6 +232,17 @@ Method: for every output (`target,input,…`), the target was checked case-insen
 - `linked_door` naming no door (Confirmed, data): `sm_hub_1` and `sm_hub_2` `apartment_door_left` (Mercurio's) → `func_door_rotating`, a classname, where `apartment_door_right` was meant; also `hw_jewelry_1` `andrei_doora`/`andrei_doorb` → `doorb`/`doora`, `la_bradbury_2` `doubledoor2b` → `doubledoor2 a`, `la_ventruetower_1b` → `first_floor_e`/`_f`, `la_ventruetower_3` `ballroomelev1` → `ballroomelev2`. The original looks the key up by targetname only (`FindEntityByName`, `vampire.dll` `0x100ef9ce`), so these doors open alone. (OpenBL once sent it as an I/O target, which also matches classnames: Mercurio's door opened every rotating door in the hub, the gallery's and Shreknet's level changes with them.)
 
 ---
+
+### 3.1 Triggers both hidden and disabled that are only unhidden. Confirmed (by the code of `vampire.dll`)
+
+`ScriptHide` (`0x100a8710`) keeps an entity's solid flags and `ScriptUnhide` (`0x100a8990`) gives them back. A trigger with `StartDisabled` has no trigger flag to give back, so it stays off until it gets `Enable`. These never do, and never fire. Not seen in the original running:
+
+| Map | Trigger | What is lost |
+|---|---|---|
+| sp_endsequences_a | `force_dialog_prince` | LaCroix does not start the last talk himself; the player has to speak to him. |
+| sm_hub_1 | `west_`, `east_` and `north_manhole_pursuit_trigger` (two of each) | The cop who comes in at the manhole one flees to (`pursuit_cop_west` and the others). |
+| sm_oceanhouse_2 | `BoilRoom_Sound_Triggers` (three) | The boiler room's sounds `sound_bp_1` to `sound_bp_3`. |
+| sm_oceanhouse_2 | `trigger_dumbwaiter_1` | The dumbwaiter's ride to floor 2. |
 
 ## 4. vdata
 
@@ -336,5 +348,6 @@ An odd number of `"` makes the KeyValues reader pair the rest of the block wrong
 | Map I/O to missing targets (3) | 810 sends / 301 pairs; ~20 player-visible groups listed | |
 | vdata (4) | 14 | 6 |
 | Sound (5) | 5 schemes + ~60 used scheme files + 172 ambient_generic + 16 game sounds | |
+| Triggers never enabled (3.1) | 11 triggers on 3 maps | |
 | Models and particle effects (6) | 3 | |
 | Map geometry and lighting (7) | 2 | |

@@ -803,6 +803,17 @@ WorldRenderer::WorldRenderer(rhi::Device& device, MaterialSystem& materials, con
                 }
                 std::sort(p.clusters.begin(), p.clusters.end());
             }
+            if (mat.water && !p.mesh.positions.empty()) {
+                // The leaves on both sides of the surface, for draw_water.
+                // Not those outside the visibility data (the pool's walls
+                // and floor), which would count as always in sight.
+                for (std::uint32_t l : formats::leaves_in_box(bsp, {p.mins[0], p.mins[1], p.mins[2] - 1.0f},
+                                                              {p.maxs[0], p.maxs[1], p.maxs[2] + 1.0f})) {
+                    if (bsp.leafs[l].cluster >= 0 && std::find(batch.leaves.begin(), batch.leaves.end(), l) == batch.leaves.end()) {
+                        batch.leaves.push_back(l);
+                    }
+                }
+            }
             prepared.push_back(std::move(p));
         }
         std::stable_sort(prepared.begin(), prepared.end(),
@@ -2922,6 +2933,16 @@ void WorldRenderer::draw_water(rhi::CommandList& cmd, const std::array<float, 16
     for (const Batch& batch : water_) {
         if (batch.skybox != settings.skybox || hidden(batch) || (batch.enhanced && !settings.enhanced_water)) {
             continue;
+        }
+        // Out of the view or its PVS, as the world's other faces
+        // (docs/RENDERING.md#visibility): what hides it may be an undrawn
+        // face, as the rock under sp_endsequences_b's sea is.
+        if (settings.visibility) {
+            const auto moved = moved_box(batch);
+            if (moved ? !settings.visibility->box(moved->first, moved->second)
+                      : !settings.visibility->object(batch.leaves, batch.mins, batch.maxs)) {
+                continue;
+            }
         }
         // From below the surface (the faces face up), with the $bottommaterial.
         const bool below = settings.camera_position[2] < batch.center[2];

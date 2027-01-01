@@ -3894,6 +3894,43 @@ TEST_CASE("Beams integration: the Malkavian mansion's beams shine; the Fu lab's 
     }
 }
 
+// la_ventruetower_2's bomb, armed in its cargo lift and sent up to the guards
+// (docs/scripting/physics.md#params_explosion).
+TEST_CASE("Movers: what rides a lift blows up and shakes where the lift has taken it") {
+    World world(map_from(R"(
+{ "classname" "worldspawn" }
+{ "classname" "func_elevator" "targetname" "lift" "origin" "0 0 -100" "speed" "100" "numfloors" "2"
+  "floor1" "-100" "floor2" "300" "OnReachFloor2" "bomb,Break,,0,-1," }
+{ "classname" "prop_dynamic" "targetname" "bomb" "parentname" "lift" "origin" "10 20 -90" "health" "1"
+  "explosion_params" "blast" "OnBreak" "rumble,StartShake,,0,-1," }
+{ "classname" "point_explosion" "targetname" "spark" "parentname" "lift" "origin" "-10 0 -90"
+  "explosion_params" "blast" }
+{ "classname" "env_shake" "targetname" "rumble" "parentname" "lift" "origin" "5 0 -95" "amplitude" "1"
+  "frequency" "1" "duration" "1" "radius" "256" }
+{ "classname" "params_explosion" "targetname" "blast" "particle" "particles/boom.txt" "spawnflags" "4" }
+)"));
+    world.start();
+    const auto blown_at = [&](const formats::Vec3& at) {
+        const auto effects = world.take_explosion_effects();
+        REQUIRE(effects.size() == 1);
+        for (int k = 0; k < 3; ++k) {
+            CHECK(effects[0].origin[k] == doctest::Approx(at[k]));
+        }
+    };
+    REQUIRE(world.fire_input(named(world, "spark"), "Explode", "", kNoEntity, kNoEntity));
+    blown_at({-10, 0, -90}); // Where the map has it.
+    world.queue_input("lift", "GotoFloor", "2", 0, kNoEntity, kNoEntity);
+    world.advance(2.0);
+    REQUIRE(world.fire_input(named(world, "spark"), "Explode", "", kNoEntity, kNoEntity));
+    blown_at({-10, 0, 110}); // Half way.
+    CHECK(world.take_shakes().empty());
+    world.advance(3.0);
+    blown_at({10, 20, 310}); // The bomb, as the lift gets there.
+    const auto shakes = world.take_shakes();
+    REQUIRE(shakes.size() == 1);
+    CHECK(shakes[0].origin[2] == doctest::Approx(305.0));
+}
+
 TEST_CASE("Movers: a func_elevator goes floor to floor, passing those between") {
     RecordingScriptHost scripts;
     World world(map_from(R"(

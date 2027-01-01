@@ -3210,6 +3210,30 @@ std::optional<std::pair<formats::Vec3, formats::Vec3>> World::entity_box(EntityI
     return std::pair{lo, hi};
 }
 
+formats::Vec3 World::abs_origin(EntityId id) const {
+    const Entity* e = entity(id);
+    if (!e) {
+        return {};
+    }
+    const auto moved = render_transform(id);
+    return moved ? moved->apply(e->origin()) : e->origin();
+}
+
+formats::Vec3 World::world_center(EntityId id) const {
+    if (const PhysicsProps::Body* b = physics().body(id)) {
+        return {b->x[0], b->x[1], b->x[2]};
+    }
+    auto box = prop_box(id);
+    if (!box) {
+        box = entity_box(id);
+    }
+    if (!box) {
+        return abs_origin(id);
+    }
+    return {(box->first[0] + box->second[0]) * 0.5f, (box->first[1] + box->second[1]) * 0.5f,
+            (box->first[2] + box->second[2]) * 0.5f};
+}
+
 std::vector<SoundBlocker> World::sound_blockers() const {
     std::vector<SoundBlocker> out;
     out.reserve(solid_brushes_.size());

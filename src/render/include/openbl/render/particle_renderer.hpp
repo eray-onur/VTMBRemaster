@@ -162,7 +162,11 @@ private:
 
     rhi::Device& device_;
     const AssetSource& assets_;
+    // Whether a place is in the 3D skybox (the sky_camera's BSP area), for
+    // what the map starts with and for what its scripts start later alike.
+    bool in_skybox(const particles::Vec3& at) const;
     const formats::BspFile* bsp_ = nullptr; // Null without a map.
+    std::optional<std::uint16_t> sky_area_; // Unset: no sky_camera.
     particles::ParticleLibrary library_;
     particles::ParticleWorld world_; // Collisions and open sky, from the map.
     std::function<void(const std::string&, const particles::Vec3&, const particles::Vec3&)> decal_handler_;

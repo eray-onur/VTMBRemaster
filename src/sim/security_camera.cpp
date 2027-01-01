@@ -511,7 +511,7 @@ void SecurityCamera::break_apart(World& world, EntityId breaker) {
     // vanishes.
     spawn_prop_gibs(world, *this, breaker, "models/scenery/furniture/securitycam/securitycam.mdl");
     if (const std::string_view params = value("explosion_params"); !params.empty()) {
-        world.explode(params, position(), id());
+        world.explode(params, world.world_center(id()), id());
     }
     world.remove(id());
 }

@@ -152,7 +152,7 @@ An NPC put over the floor falls to it in the original, by its own physics; OpenB
 
 ## Shakes (`env_shake`)
 
-`StartShake` shakes the view of a player within its `radius` (anywhere with spawnflag 1) by its `amplitude`, `frequency` and `duration`, less the further off. Spawnflag 4 shakes a player in the air too. `StopShake` ends the shakes; `Amplitude` and `Frequency` set those values. The program plays it with `game::ScreenShake`, as Potence's blows. This is Source's `CEnvShake`; the Bloodlines handler was not read.
+`StartShake` shakes the view of a player within its `radius` (anywhere with spawnflag 1) by its `amplitude`, `frequency` and `duration`, less the further off. Spawnflag 4 shakes a player in the air too. `StopShake` ends the shakes; `Amplitude` and `Frequency` set those values. The program plays it with `game::ScreenShake`, as Potence's blows. The shake comes from where the entity is now (`GetAbsOrigin`, vt+`0x364`, at `0x10102e3c`), so one a lift carries goes with it, as the office lift's in `la_ventruetower_2`; until 2027-01-01 OpenBL's stayed where the map put it. This is Source's `CEnvShake`; the rest of the Bloodlines handler was not read.
 
 ## The ship's waves (`env_floating_camera`)
 

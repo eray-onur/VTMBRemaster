@@ -1063,6 +1063,13 @@ public:
     // gives its own brushes (Entity::rest), its own motion, then its
     // parents' (a knob turns with its door); empty if there is none.
     std::optional<Transform> render_transform(EntityId id) const;
+    // Where an entity is now, whatever carries it (GetAbsOrigin, vt +0x364,
+    // 0x100b31b0): its map place, moved as render_transform says. The
+    // origin of one with no such id is 0 0 0.
+    formats::Vec3 abs_origin(EntityId id) const;
+    // Its middle there (WorldSpaceCenter, vt +0x300): its body's, else its
+    // box's (prop_box, entity_box), else its abs_origin.
+    formats::Vec3 world_center(EntityId id) const;
     // The same without its own rest: what its children are carried by, and
     // what its motion adds up to.
     std::optional<Transform> carried_transform(EntityId id) const;

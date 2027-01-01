@@ -1,6 +1,7 @@
 #include "drive.hpp"
 
 #include "openbl/game/dialogue.hpp"
+#include "openbl/sim/player.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -60,6 +61,70 @@ void Drive::next() {
 void Drive::fail(const std::string& why) {
     std::cout << "DRIVE FAILED " << steps_[at_].verb << " " << steps_[at_].rest << ": " << why << "\n";
     next();
+}
+
+// On foot to a place: forward along the graph's way, the use key at whatever
+// stops it (a door), then a step aside and the way asked anew.
+void Drive::walk(const Step& s, bool first, float dt, sim::World& world, const std::string& map, Camera& camera,
+                 platform::Input& input) {
+    const sim::Player* player = world.player();
+    if (!player) {
+        return fail("nobody to walk");
+    }
+    const formats::Vec3 to{number(s.words, 0, 0), number(s.words, 1, 0), number(s.words, 2, 0)}, at = player->feet();
+    const auto off = [&](const formats::Vec3& p) { return std::hypot(p[0] - at[0], p[1] - at[1]); };
+    const auto ask = [&] {
+        way_ = graph_ ? graph_->path(world, player->id(), at, to) : std::vector<formats::Vec3>{};
+        if (way_.empty()) {
+            std::cout << "DRIVE walks straight\n";
+            way_ = {to};
+        }
+        way_at_ = 0;
+    };
+    if (first) {
+        if (graph_map_ != map && world.files()) {
+            graph_map_ = map;
+            graph_ = game::NavGraph::load(*world.files(), graph_map_);
+        }
+        ask();
+        was_at_ = at;
+        since_moved_ = 0.0f;
+        stuck_ = 0;
+    }
+    while (way_at_ < way_.size() && off(way_[way_at_]) < 20.0f && std::abs(way_[way_at_][2] - at[2]) < 72.0f) {
+        ++way_at_;
+    }
+    if (way_at_ >= way_.size()) {
+        std::cout << "DRIVE walked to " << at[0] << " " << at[1] << " " << at[2] << " in " << stepped_ << " s\n";
+        return next();
+    }
+    if (stepped_ > number(s.words, 3, 40.0f)) {
+        std::cout << "DRIVE at " << at[0] << " " << at[1] << " " << at[2] << "\n";
+        return fail("not there");
+    }
+    const formats::Vec3& p = way_[way_at_];
+    camera.yaw = std::atan2(p[1] - at[1], p[0] - at[0]) * kDegrees;
+    camera.pitch = 0.0f;
+    if (std::hypot(at[0] - was_at_[0], at[1] - was_at_[1]) > 12.0f || std::abs(at[2] - was_at_[2]) > 12.0f) {
+        was_at_ = at;
+        since_moved_ = 0.0f;
+    }
+    const float before = since_moved_;
+    since_moved_ += dt;
+    if (before < 0.5f && since_moved_ >= 0.5f) {
+        input.press(platform::Key::E);
+        return;
+    }
+    if (since_moved_ > 2.5f) {
+        ++stuck_;
+        std::cout << "DRIVE stopped at " << at[0] << " " << at[1] << " " << at[2] << "\n";
+        since_moved_ = 0.0f;
+        ask();
+    }
+    // (A door that opens towards one wants room.)
+    input.hold(since_moved_ > 0.5f && since_moved_ < 1.2f ? std::string_view("S")
+               : stuck_ > 0 && since_moved_ < 0.3f        ? std::string_view(stuck_ % 2 ? "A" : "D")
+                                                          : std::string_view("W"));
 }
 
 // A press every half second: a number cuts a line short, then picks.
@@ -253,6 +318,9 @@ void Drive::update(float dt, game::Session* session, Camera& camera, platform::I
             next();
         }
         return;
+    }
+    if (s.verb == "walk") {
+        return walk(s, first, dt, session->world(), session->map(), camera, input);
     }
     if (s.verb == "look" || s.verb == "near" || s.verb == "talk" || s.verb == "take") {
         sim::World& world = session->world();

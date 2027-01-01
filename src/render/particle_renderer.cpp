@@ -73,12 +73,11 @@ ParticleRenderer::ParticleRenderer(rhi::Device& device, const AssetSource& asset
           return std::string(reinterpret_cast<const char*>(data->data()), data->size());
       }) {
     std::uint32_t seed = 1;
-    std::optional<std::uint16_t> sky_area;
     for (const auto& e : bsp.entities) {
         if (value(e, "classname") == "sky_camera") {
             formats::Vec3 o{};
             std::istringstream(value(e, "origin")) >> o[0] >> o[1] >> o[2];
-            sky_area = bsp.leafs[bsp.leaf_at(o)].area;
+            sky_area_ = bsp.leafs[bsp.leaf_at(o)].area;
         }
     }
     // Particles collide with lightmapped world faces (not displacements yet).
@@ -122,7 +121,7 @@ ParticleRenderer::ParticleRenderer(rhi::Device& device, const AssetSource& asset
         std::istringstream(value(e, "origin")) >> em.origin[0] >> em.origin[1] >> em.origin[2];
         std::istringstream(value(e, "angles")) >> em.angles[0] >> em.angles[1] >> em.angles[2];
         em.seed = seed++;
-        em.skybox = sky_area && bsp.leafs[bsp.leaf_at(em.origin)].area == *sky_area;
+        em.skybox = in_skybox(em.origin);
         if (const std::string ramp = value(e, "ramp_scale"); !ramp.empty()) {
             em.placement.rate_scale = static_cast<float>(std::atof(ramp.c_str()));
         }
@@ -172,11 +171,16 @@ ParticleRenderer::ParticleRenderer(rhi::Device& device, const AssetSource& asset
     create_pipeline();
 }
 
+bool ParticleRenderer::in_skybox(const particles::Vec3& at) const {
+    return bsp_ && sky_area_ && bsp_->leafs[bsp_->leaf_at({at[0], at[1], at[2]})].area == *sky_area_;
+}
+
 std::optional<std::size_t> ParticleRenderer::add(const std::string& definition, const particles::Vec3& origin,
                                                  const particles::Vec3& angles) {
     Emitter em;
     em.definition = definition;
     em.origin = origin;
+    em.skybox = in_skybox(origin);
     em.angles = angles;
     em.seed = static_cast<std::uint32_t>(emitters_.size() + 1);
     em.system = std::make_unique<particles::ParticleSystem>(library_, em.definition, em.origin, em.seed, em.angles);
@@ -334,6 +338,7 @@ void ParticleRenderer::place(std::size_t index, const particles::Vec3& origin,
                              const particles::SystemPlacement& placement) {
     Emitter& em = emitters_.at(index);
     em.origin = origin;
+    em.skybox = in_skybox(origin);
     em.placement = placement;
     em.system->move_to(origin);
     em.system->set_placement(placement, &world_);
@@ -532,7 +537,7 @@ void ParticleRenderer::collect_translucent(const formats::BspDrawOrder& order, c
     for (std::size_t i = 0; i < emitters_.size(); ++i) {
         Emitter& em = emitters_[i];
         em.shown = false;
-        if (em.skybox != skybox) {
+        if ((em.skybox && !em.frame) != skybox) { // (A view frame's places are not the map's.)
             continue;
         }
         collect_quads(em);
