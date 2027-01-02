@@ -1371,6 +1371,23 @@ bool Session::advance(double seconds) {
             (w.character(approach_->npc) && sim::dead(*w.character(approach_->npc)))) {
             approach_.reset();
         } else {
+            // *OpenBL's:* after a player who has gone off, farther from the
+            // spot than it talks from: the original's goes to where they
+            // stood as it set off, and talks from there, wherever they are
+            // by then (a passer-by of hw_hub_1 spoke up at the place the
+            // player had left ten seconds before: the owner's report).
+            if (const sim::Player* player = w.player(); player && !approach_->blocked) {
+                const formats::Vec3 feet = player->feet();
+                if (std::hypot(feet[0] - approach_->goal[0], feet[1] - approach_->goal[1]) > approach_->reach) {
+                    approach_->goal = feet;
+                    approach_->followed = true;
+                    approach_->nearest = 1e30f;
+                    approach_->since = w.time();
+                }
+                if (approach_->followed && near(approach_->npc, feet, approach_->reach)) {
+                    approach_->goal = feet;
+                }
+            }
             const formats::Vec3 a = e->position(), b = approach_->goal;
             const float d = std::hypot(a[0] - b[0], a[1] - b[1]);
             if (!approach_->blocked && d < approach_->nearest - 8.0f) {

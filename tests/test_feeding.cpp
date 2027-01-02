@@ -125,6 +125,10 @@ TEST_CASE("Feeding integration: the embrace from behind, its phases and release"
     // Behind it (it faces +x), touching, and at a run.
     player.teleport(w, {-953.0f, -2267.35f, -106.0f});
     CHECK(sim::find_feed_victim(w, player, 15.0f, 0.0f) == victim);
+    // OpenBL's: looking steeply down at them too, where the sweep along the
+    // view ends short of them.
+    CHECK(sim::find_feed_victim(w, player, 45.0f, 0.0f) == victim);
+    CHECK(sim::find_feed_victim(w, player, 70.0f, 0.0f) == victim);
     player.set_velocity({193.0f, 0.0f, 0.0f});
     std::mt19937 rng(1);
     player.character()->set("BloodPool", 1);
@@ -433,6 +437,57 @@ TEST_CASE("The feeding camera, as client.dll's camfeed_ ConVars move it") {
     CHECK(dz > 0.0f); // Above the eyes, looking down at them.
     // Later the pitch stops at camfeed_pitch_max.
     CHECK(game::feeding_view(eye, 0.0f, 20.0f).pitch == doctest::Approx(-60.0f));
+}
+
+TEST_CASE("The feeding and the death camera stay out of the walls, and do not jump") {
+    // A low room, the pair in its corner.
+    const formats::Vec3 lo{-45, -40, 0}, hi{300, 200, 112}, eye{0, 0, 64};
+    const game::CameraTrace trace = [&](const formats::Vec3& from, const formats::Vec3& to, float r) {
+        game::CameraHit hit;
+        for (std::size_t k = 0; k < 3; ++k) {
+            const float d = to[k] - from[k], edge = d > 0 ? hi[k] - r : lo[k] + r;
+            if (std::abs(d) > 1e-4f) {
+                hit.fraction = std::min(hit.fraction, std::max((edge - from[k]) / d, 0.0f));
+            }
+        }
+        return hit;
+    };
+    for (const auto view : {game::feeding_view, game::seduction_view, game::death_view}) {
+        for (float yaw = 0.0f; yaw < 360.0f; yaw += 45.0f) {
+            CAPTURE(yaw);
+            game::CircleRoom room;
+            formats::Vec3 last = eye;
+            float leap = 0.0f, out = 0.0f;
+            bool inside = true;
+            for (float t = 0.0f; t < 9.0f; t += 1.0f / 30.0f) {
+                const game::CameraView v =
+                    room.hold(eye, view(eye, yaw, t), [&](float s) { return view(eye, yaw, t + s).position; }, 1.0f / 30.0f, trace);
+                for (std::size_t k = 0; k < 3; ++k) {
+                    inside = inside && v.position[k] >= lo[k] + 5.9f && v.position[k] <= hi[k] - 5.9f;
+                }
+                const auto far = [](const formats::Vec3& a, const formats::Vec3& b) {
+                    return std::hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+                };
+                if (t > 0.1f) {
+                    leap = std::max(leap, far(v.position, last));
+                }
+                last = v.position;
+                out = std::max(out, far(v.position, eye));
+            }
+            CHECK(inside);
+            CHECK(leap < 15.0f); // At 30 frames a second.
+            CHECK(out > 39.0f);
+        }
+    }
+    // With room all round it is the original's.
+    game::CircleRoom room;
+    const game::CameraTrace open = [](const formats::Vec3&, const formats::Vec3&, float) { return game::CameraHit{}; };
+    for (const float t : {0.0f, 1.0f, 4.0f}) {
+        const game::CameraView v = game::feeding_view(eye, 30.0f, t);
+        const game::CameraView held =
+            room.hold(eye, v, [&](float s) { return game::feeding_view(eye, 30.0f, t + s).position; }, 0.02f, open);
+        CHECK(held.position == v.position);
+    }
 }
 
 TEST_CASE("The death camera: the feeding camera's angles, drawn back camdead_forward_base x t") {

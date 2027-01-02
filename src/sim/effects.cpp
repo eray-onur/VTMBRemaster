@@ -442,6 +442,9 @@ public:
         if (iequals(target, "!playercontroller")) {
             if (Entity* npc = world.entity(world.player_controller())) {
                 npc->place(world, origin(), yaw());
+                if (auto* controller = dynamic_cast<Npc*>(npc)) {
+                    controller->land(world); // (Romero's end: the mark is 5 units over the grass.)
+                }
                 world.follow_controller();
             }
             return true;
@@ -483,6 +486,7 @@ private:
         if (auto* held = dynamic_cast<Npc*>(world.entity(world.player_controller()));
             held && held->script() == kNoEntity) {
             held->place(world, origin(), yaw());
+            held->land(world);
         }
         player->teleport(world, origin());
         player->turn_view(yaw());

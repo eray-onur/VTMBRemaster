@@ -565,9 +565,9 @@ TEST_CASE("Dialogue integration: an NPC starting a conversation walks up to the 
     // Her path's tolerance: half a human hull (13) and DIST:DIALOG (160).
     const float reach = session.approach_reach();
     CHECK(reach == doctest::Approx(173.0f));
-    // Her goal is where the player stood as she set off, and it stays there
-    // (GOALTYPE_LOCATION): the player goes elsewhere, more than her reach
-    // from any place on her way, and she still talks once near that spot.
+    // Her goal is where the player stood as she set off. OpenBL's: the
+    // player goes elsewhere, farther from it than her reach, and she goes
+    // after them (the original's goes on to the spot, GOALTYPE_LOCATION).
     const formats::Vec3 goal = session.approach()->goal;
     CHECK(std::hypot(goal[0] - stood[0], goal[1] - stood[1]) < 0.01f);
     const auto apart = [](const formats::Vec3& p, const formats::Vec3& q) { return std::hypot(p[0] - q[0], p[1] - q[1]); };
@@ -588,7 +588,6 @@ TEST_CASE("Dialogue integration: an NPC starting a conversation walks up to the 
     for (int i = 0; i < 60 * 20 && !session.dialogue(); ++i) {
         t += 1.0f / 60.0f;
         if (session.approach()) {
-            CHECK(apart(session.approach()->goal, goal) < 0.01f);
             const auto there = game::npc_walk_to(world, actions, &*graph, e, walk, session.approach()->goal,
                                                  "ACT_RUN_RELAXED", session.approach_reach(), t, 1.0f / 60.0f);
             if (!there || *there) {
@@ -607,8 +606,7 @@ TEST_CASE("Dialogue integration: an NPC starting a conversation walks up to the 
     const formats::Vec3 now = e.position();
     MESSAGE("set off " << far << " units away, talked from " << apart(now, goal) << " of the goal after " << t
                        << " s, the player " << apart(now, player.feet()) << " away");
-    CHECK(apart(now, goal) <= reach + 1.0f);
-    CHECK(apart(now, player.feet()) > reach + 1.0f); // Not where the player is now.
+    CHECK(apart(now, player.feet()) <= reach + 1.0f); // Where the player is now.
     CHECK(t > 0.5f);
     CHECK_FALSE(session.approach());
     session.dialogue()->end();
@@ -620,7 +618,14 @@ TEST_CASE("Dialogue integration: an NPC starting a conversation walks up to the 
     session.dialogue()->end();
     // One that gets no nearer talks from where it stands, kApproachStall
     // seconds on (OpenBL's).
-    REQUIRE(player.teleport(world, at));
+    formats::Vec3 apart_from = spots.front();
+    for (const formats::Vec3& s : spots) {
+        if (apart(s, now) > apart(apart_from, now)) {
+            apart_from = s;
+        }
+    }
+    REQUIRE(apart(apart_from, now) > reach + 50.0f);
+    REQUIRE(player.teleport(world, apart_from));
     world.queue_input("Doris", "StartPlayerDialog", "", 0.0, sim::kNoEntity, sim::kNoEntity);
     session.advance(0.1);
     REQUIRE(session.approach());

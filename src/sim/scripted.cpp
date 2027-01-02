@@ -141,7 +141,7 @@ int ScriptedSequence::can_play(World& world, EntityId npc_id) const {
     if (aiscripted() || has(script_flags::OverrideState)) {
         return 1;
     }
-    return world.npc_busy(npc_id) ? 0 : 1;
+    return world.npc_busy(npc_id, only_turns()) ? 0 : 1;
 }
 
 bool ScriptedSequence::find_and_possess(World& world) {
@@ -209,7 +209,14 @@ void ScriptedSequence::possess(World& world, EntityId npc_id) {
     case 2: state = ScriptState::RunToMark; break;
     case 3: state = ScriptState::CustomMoveToMark; break;
     case 5: state = ScriptState::FaceMark; break;
-    case 4: npc->place(world, position(), yaw()); break;
+    case 4:
+        npc->place(world, position(), yaw());
+        // The player's controller comes down from a mark over the floor, as
+        // from a point_teleport's (the warrens' Tzimisce scene's is 5 up).
+        if (npc_id == world.player_controller()) {
+            npc->land(world);
+        }
+        break;
     default: break;
     }
     npc->set_script(kNoEntity, ScriptState::None); // Taken anew, were it this script's already.

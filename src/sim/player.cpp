@@ -518,8 +518,25 @@ void Player::swim(World& world, const UserCommand& cmd, const Vec3& base, float 
     };
     const bool under = in_water(neck);
     const bool afloat = under && !in_water(neck + 3.0f);
-    if (!under && wish[2] > 0 && !cmd.jump) {
-        wish[2] = 0;
+    if (!under && !cmd.jump) {
+        // *OpenBL's:* they settle back with a key down too. The original
+        // only takes the upward part away, so that whoever came up and swam
+        // on went along with the waist out of the water (the owner's report).
+        // Not against a shore: they climb out there.
+        const float flat = std::hypot(wish[0], wish[1]);
+        constexpr float kShoreAhead = 32.0f; // A little past check_water_jump's reach.
+        bool shore = false;
+        if (flat > 1.0f) {
+            const Vec3 ahead_of{feet_[0] + wish[0] / flat * kShoreAhead, feet_[1] + wish[1] / flat * kShoreAhead, feet_[2]};
+            shore = world.trace(feet_, ahead_of, mins(), maxs(), contents::Solid | contents::PlayerClip, id()).fraction < 1.0f;
+        }
+        // Gentler the nearer the neck is to the surface, none in the last
+        // two units, so that they do not sink past where they float.
+        float out = 0;
+        while (out < 12.0f && !in_water(neck - out - 2.0f)) {
+            out += 2.0f;
+        }
+        wish[2] = std::min(wish[2], shore ? 0.0f : -s.water_drift * out / 12.0f);
     }
     if (cmd.jump) {
         wish[2] += max_speed;
@@ -939,6 +956,7 @@ void Player::move(World& world, const UserCommand& given, float dt) {
     const Vec3 base = base_set_ ? base_velocity_ : Vec3{};
     base_set_ = false;
     base_velocity_ = {};
+    water_pushed_ = false;
     if (world.player_controller() != kNoEntity) {
         // Its commands dropped, the player still touches what it stands in
         // at each step: CBasePlayer::PhysicsSimulate (0x10155fb0) runs every
@@ -1917,6 +1935,19 @@ int Player::player_dsp(const World& world) const {
         return 40;
     }
     return water_level_ >= 3 ? 15 : 0;
+}
+
+void Player::push_in_water(const Vec3& push) {
+    Vec3 v = push;
+    if (water_pushed_) {
+        for (int k = 0; k < 3; ++k) {
+            if (std::abs(velocity_[k]) > std::abs(push[k])) {
+                v[k] = velocity_[k];
+            }
+        }
+    }
+    velocity_ = v;
+    water_pushed_ = true;
 }
 
 void Player::add_base_velocity(World& world, const Vec3& push) {

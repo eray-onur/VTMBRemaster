@@ -349,6 +349,14 @@ public:
     // A shot that cannot be found: as if StartShot had never come (no
     // camera is made, the player is not held).
     void cancel_shot();
+    // *OpenBL's:* the map has an NPC speak to the player who has just come to
+    // it (a StartPlayerDialog of the landmark's OnEnterMapHere, some seconds
+    // on), and has not had it speak yet: no key does anything till then, but
+    // for a player who is hurt meanwhile. By Hallowbrook's door Ming Xiao
+    // speaks three seconds after the player comes out (one in vanilla), in
+    // which she could be struck, fed on or held by a power, and never spoke
+    // (the owner's report).
+    bool awaits_talk() const;
     // The player's camera given another shot (a conversation's, 0x1017d020):
     // no map shot runs any more; the player stays as held as they are.
     void shot_replaced() { cinematic_shot_.reset(); }
@@ -1609,7 +1617,7 @@ public:
     // Whether an NPC is too taken up for a scripted_sequence that does not
     // override (fighting, fleeing, talking): the game's to say. Nobody is,
     // without it.
-    void set_npc_busy(std::function<bool(EntityId)> busy) { npc_busy_ = std::move(busy); }
+    void set_npc_busy(std::function<bool(EntityId, bool)> busy) { npc_busy_ = std::move(busy); }
     // A cutscene hides what would be in its way (events_world's
     // HideCutsceneInterferingEntities): the makers make nothing meanwhile.
     void set_cutscene_hiding(bool hiding) { cutscene_hiding_ = hiding; }
@@ -1630,7 +1638,7 @@ public:
     // out and are turned off when used while on (docs/scripting/disciplines.md#using-one).
     void set_allow_renewables(bool on) { allow_renewables_ = on; }
     bool allow_renewables() const { return allow_renewables_; }
-    bool npc_busy(EntityId id) const { return npc_busy_ && npc_busy_(id); }
+    bool npc_busy(EntityId id, bool only_turns = false) const { return npc_busy_ && npc_busy_(id, only_turns); }
     void set_trace(std::function<void(const TraceEntry&)> trace) { trace_ = std::move(trace); }
 
 private:
@@ -1743,6 +1751,12 @@ private:
     void take_group_rules(EntityId id, Character& c);
     void give_weapons(Entity& e);
     std::optional<LevelChange> level_change_;
+    struct AwaitedTalk {
+        double until = 0;
+        int damage = 0; // The player's as they came.
+    };
+    std::optional<AwaitedTalk> awaited_talk_; // awaits_talk().
+    void await_talk(EntityId landmark);
     std::vector<Fade> fades_;
     bool fade_over(const Fade& f) const;
     float fade_alpha(const Fade& f) const;
@@ -1891,7 +1905,7 @@ private:
     std::uint64_t revision_ = 0;
     WorldStats stats_;
     std::function<void(const TraceEntry&)> trace_;
-    std::function<bool(EntityId)> npc_busy_;
+    std::function<bool(EntityId, bool)> npc_busy_;
     std::function<bool(EntityId)> npc_refuses_talk_;
     std::function<bool(EntityId)> npc_disciplined_;
     std::vector<Shake> shakes_;

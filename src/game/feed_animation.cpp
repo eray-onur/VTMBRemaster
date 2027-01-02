@@ -113,6 +113,37 @@ CameraView blend_views(const formats::Vec3& eye, const CameraView& from, const C
     return v;
 }
 
+CameraView CircleRoom::hold(const formats::Vec3& eye, CameraView view, const std::function<formats::Vec3(float)>& later,
+                            float seconds, const CameraTrace& trace) {
+    constexpr float kRadius = 6.0f, kFree = 1.0e6f;
+    constexpr int kSteps = 8;
+    // How far out there is room towards `to`: any distance with nothing in
+    // the way.
+    const auto room = [&](const formats::Vec3& to) {
+        const float length = std::hypot(to[0] - eye[0], to[1] - eye[1], to[2] - eye[2]);
+        if (length < 1.0f) {
+            return kFree;
+        }
+        const float fraction = trace(eye, to, kRadius).fraction;
+        return fraction >= 1.0f ? kFree : fraction * length;
+    };
+    const float length =
+        std::hypot(view.position[0] - eye[0], view.position[1] - eye[1], view.position[2] - eye[2]);
+    float most = room(view.position);
+    for (int i = 1; i <= kSteps; ++i) {
+        const float s = kAhead * static_cast<float>(i) / kSteps;
+        most = std::min(most, room(later(s)) + kSpeed * s);
+    }
+    room_ = room_ ? std::min(most, *room_ + kSpeed * seconds) : most;
+    if (*room_ < length && length > 0.0f) {
+        const float share = std::max(*room_, 0.0f) / length;
+        for (std::size_t k = 0; k < 3; ++k) {
+            view.position[k] = eye[k] + (view.position[k] - eye[k]) * share;
+        }
+    }
+    return view;
+}
+
 std::optional<FeedAnimation::Found> FeedAnimation::find(const std::string& model, const std::string& activity) {
     // Depth first through the includes, as the renderer finds sequences.
     std::vector<std::string> stack{formats::normalize_game_path(model)}, seen;

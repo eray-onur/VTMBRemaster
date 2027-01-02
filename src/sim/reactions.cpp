@@ -330,7 +330,7 @@ void Reactions::add_static_act(StaticAct act) {
 }
 
 void Reactions::react(World& world, EntityId npc, Witness& w, bool supernatural, int level,
-                      const formats::Vec3& where, int flee, int attack, bool face) {
+                      const formats::Vec3& where, int flee, int attack, bool face, bool players) {
     const double now = world.time();
     Reaction r;
     r.npc = npc;
@@ -357,7 +357,7 @@ void Reactions::react(World& world, EntityId npc, Witness& w, bool supernatural,
     }
     w.where = where;
     const Entity* e = world.entity(npc);
-    const bool tells = !animals_tell_nobody || !e || !animal(*e);
+    const bool tells = players && (!animals_tell_nobody || !e || !animal(*e));
     if (supernatural) {
         w.supernatural_level = std::max(w.supernatural_level, level);
         w.supernatural_at = now;
@@ -431,7 +431,7 @@ void Reactions::sense(World& world) {
                                : s.supernatural            ? supernatural_attack
                                                            : criminal_attack;
             react(world, id, w, s.supernatural, s.level, s.where, s.supernatural ? supernatural_flee : criminal_flee,
-                  attack);
+                  attack, false, s.players);
         }
         const Awareness* a = world.perception().awareness(id);
         if (!a || !a->sees) {

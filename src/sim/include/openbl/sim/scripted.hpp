@@ -62,6 +62,9 @@ public:
     std::string_view pre_idle() const { return value("m_iszIdle"); }
     std::string_view action() const { return value("m_iszPlay"); }
     std::string_view post_idle() const { return value("m_iszPostIdle"); }
+    // It turns its NPC and plays nothing (m_fMoveTo 5, no sequence): what a
+    // line of Mitnick's and one of Imalia's do to their own speaker.
+    bool only_turns() const { return move_to() == 5 && pre_idle().empty() && action().empty() && post_idle().empty(); }
     std::string_view custom_move() const { return value("m_iszCustomMove"); }
     bool has(int flag) const { return (static_cast<int>(number("spawnflags", 0.0f)) & flag) != 0; }
     bool interruptible() const { return !has(script_flags::NoInterrupt); }

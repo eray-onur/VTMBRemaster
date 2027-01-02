@@ -345,7 +345,9 @@ void flash_keeps(float3 world, float3 normal, float3 face) {
 
 float4 ps_colour(VSOutput input) {
     // Across the triangle's own plane, for the lamps' shadows (here, before anything is cut out).
-    const float3 lamp_face = cross(ddx(input.world), ddy(input.world));
+    // Towards the eye: the side of it that is seen.
+    float3 lamp_face = cross(ddx(input.world), ddy(input.world));
+    lamp_face = dot(lamp_face, material_params[2].xyz - input.world) < 0.0 ? -lamp_face : lamp_face;
     float4 base = base_texture.Sample(texture_sampler, input.uv);
     if (pc.flags & kMultiplyLayers) {
         base *= base_texture2.Sample(texture_sampler, input.uv2);

@@ -215,6 +215,63 @@ TEST_CASE("Cops integration: a wait area's cops come by the map's own hand; even
     CHECK_FALSE(w.take_credits());
 }
 
+TEST_CASE("Cops integration: whom others kill is no crime of the player's") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    // la_hub_1's two gangs fight each other when they meet (the owner's
+    // report: a Criminal Violation, far off, out of nowhere).
+    const vfs::GameFileSystem fs(*dir);
+    enum class By { Gang, Player, Follower, Nobody };
+    for (const By by : {By::Gang, By::Player, By::Follower, By::Nobody}) {
+        CAPTURE(static_cast<int>(by));
+        game::Session session(fs, {});
+        session.start("la_hub_1");
+        sim::World& w = session.world();
+        w.advance(0.1);
+        const sim::EntityId witness = w.find_by_name("parking_guard").at(0), victim = w.find_by_name("jet_2").at(0);
+        // (One of a squad, as the gangs are, follows nobody.)
+        const sim::EntityId killer = w.find_by_name(by == By::Follower ? "Larry" : "shark_1").at(0);
+        const formats::Vec3 at = w.player()->feet();
+        w.entity(victim)->place(w, at, 0.0f);
+        bool sees = false;
+        for (float yaw = 0.0f; yaw < 360.0f && !sees; yaw += 30.0f) {
+            const float a = yaw * 3.14159265f / 180.0f;
+            w.entity(witness)->place(w, {at[0] - 100.0f * std::cos(a), at[1] - 100.0f * std::sin(a), at[2]}, yaw);
+            sees = w.perception().sees_place(w, witness, {at[0], at[1], at[2] + 16.0f});
+        }
+        REQUIRE(sees);
+        if (by == By::Follower) {
+            w.fire_input(killer, "SetFollowerBoss", "!player", w.player()->id(), w.player()->id());
+        }
+        w.reactions().take();
+        w.take_infobars();
+        REQUIRE(w.hurt_npc(victim, 10000, 0,
+                           by == By::Player   ? w.player()->id()
+                           : by == By::Nobody ? sim::kNoEntity
+                                              : killer));
+        // It is where he lies, not where the map had put him.
+        REQUIRE(w.reactions().static_acts().size() == 1);
+        CHECK(w.reactions().static_acts().front().where[0] == doctest::Approx(at[0]).epsilon(0.01));
+        // Who sees the body runs from it whoever killed him.
+        const formats::Vec3 stand = w.entity(witness)->position();
+        const float facing = w.entity(witness)->yaw();
+        bool fled = false;
+        for (int i = 0; i < 20 && !fled; ++i) {
+            w.entity(witness)->place(w, stand, facing);
+            w.advance(0.1);
+            for (const sim::Reaction& r : w.reactions().take()) {
+                fled = fled || (r.npc == witness && r.kind == sim::ReactionKind::Flee);
+            }
+        }
+        CHECK(fled);
+        CHECK((w.cops().due() >= 0) == (by != By::Gang));
+        CHECK(w.take_infobars().empty() == (by == By::Gang));
+    }
+}
+
 TEST_CASE("End credits integration: the epilogue's camera plays them") {
     auto game = test::game_dir();
     if (!game) {

@@ -316,6 +316,27 @@ TEST_CASE("Scripted sequences: a teleport of the player held by the puppet takes
     CHECK(player.feet()[1] == doctest::Approx(-200));
 }
 
+TEST_CASE("Scripted sequences: a script that only turns its NPC takes one who talks") {
+    // Mitnick's line turns him to the player by one (hw_warrens_5), Imalia's too.
+    Stage s(R"MAP(
+{ "classname" "worldspawn" }
+{ "classname" "info_player_start" "origin" "0 -200 0" }
+{ "classname" "npc_VHumanCombatant" "targetname" "bob" "origin" "0 0 0" }
+{ "classname" "scripted_sequence" "targetname" "walk" "m_iszEntity" "bob" "m_fMoveTo" "1" "origin" "50 100 0" "spawnflags" "4" }
+{ "classname" "scripted_sequence" "targetname" "play" "m_iszEntity" "bob" "m_fMoveTo" "5" "m_iszPlay" "wave" "spawnflags" "4" }
+{ "classname" "scripted_sequence" "targetname" "turn" "m_iszEntity" "bob" "m_fMoveTo" "5" "angles" "0 95 0" "spawnflags" "4" }
+)MAP");
+    s.world->set_npc_busy([](sim::EntityId, bool only_turns) { return !only_turns; });
+    s.send("walk", "BeginSequence");
+    CHECK(s.script("walk").npc() == sim::kNoEntity);
+    s.send("walk", "CancelSequence");
+    s.send("play", "BeginSequence");
+    CHECK(s.script("play").npc() == sim::kNoEntity);
+    s.send("play", "CancelSequence");
+    s.send("turn", "BeginSequence");
+    CHECK(s.script("turn").npc() == s.id("bob"));
+}
+
 TEST_CASE("Scripted sequences: the busy, the player's puppet, and saves") {
     Stage s(R"MAP(
 { "classname" "worldspawn" }
@@ -330,7 +351,7 @@ TEST_CASE("Scripted sequences: the busy, the player's puppet, and saves") {
     sim::ScriptedSequence &a = s.script("A"), &o = s.script("O"), &n = s.script("N");
     // The busy are not taken, unless the script overrides.
     bool busy = true;
-    s.world->set_npc_busy([&](sim::EntityId) { return busy; });
+    s.world->set_npc_busy([&](sim::EntityId, bool) { return busy; });
     s.send("A", "BeginSequence");
     CHECK(a.npc() == sim::kNoEntity);
     s.send("O", "BeginSequence");

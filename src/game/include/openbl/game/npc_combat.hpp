@@ -827,6 +827,10 @@ private:
         float projectile_velocity = 1000;
         std::string projectile_particles, projectile_model;
         bool aiming = false;
+        // The point it shoots at in place of its enemy (a shoot-at hint),
+        // and its aim dials as last set (aim_dials).
+        std::optional<formats::Vec3> shoots_at;
+        float aim_pitch = 0, aim_yaw = 0;
         // A thrower (a Chang brother): its next throw, the throw under way
         // (-1: none) and whether its ball has left the hand.
         bool throws = false;
@@ -1059,6 +1063,10 @@ private:
                          const MeleeStrike& s);
     // A shot at the player: `activities` played, the gun's sound, the
     // magazine, the pause to the next, and the bullet's way.
+    // A gunman's model points his gun at whoever he fights: its `aim_pitch`
+    // and `aim_yaw`, from his eyes to their body, within 45 degrees of
+    // straight ahead (0x102bf070); straight ahead with nobody to fight.
+    void aim_dials(sim::World& world, NpcActions& actions, const sim::Player& player, float dt);
     // `aim_at`: the point the shot goes at in place of the enemy's chest (a
     // shoot-at hint: TASK_SET_SHOOT_TARGET_OVERRIDE).
     void shoot(sim::World& world, NpcActions& actions, const Foe& foe, sim::EntityId id, Fighter& f,

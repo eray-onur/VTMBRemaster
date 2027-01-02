@@ -98,6 +98,24 @@ TEST_CASE("Water: with no key down the player comes up and floats, the head out;
             CHECK(std::abs(player.feet()[2] - floating) < 4.0f);
         }
     }
+    // Come up by the jump key and swimming on, they settle to where they
+    // float: they do not go along with the waist out of the water.
+    UserCommand up;
+    up.jump = true;
+    for (int i = 0; i < 20; ++i) {
+        player.move(world, up, 0.05f);
+    }
+    UserCommand level;
+    level.forward = 1.0f;
+    for (int i = 0; i < 60; ++i) {
+        level.yaw = static_cast<float>(i) * 20.0f;
+        player.move(world, level, 0.05f);
+    }
+    CHECK(player.feet()[2] < pool->surface - 52.0f);
+    CHECK(player.feet()[2] > pool->surface - 80.0f);
+    for (int i = 0; i < 60; ++i) {
+        player.move(world, idle, 0.05f);
+    }
     // Looking up and swimming on, round and round, the player stays in the
     // water; looking down, they dive.
     const float floating = player.feet()[2];
@@ -169,6 +187,23 @@ TEST_CASE("Water: swimming against a shore climbs out onto it") {
     CHECK(highest == doctest::Approx(40.0f).epsilon(0.02));
 }
 
+TEST_CASE("Water integration: the brushes of the shadow tool texture are no water") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const auto data = fs.read("maps/hw_chinese_1.bsp");
+    REQUIRE(data);
+    const formats::BspFile bsp = formats::parse_bsp(*data);
+    World world(bsp);
+    world.start();
+    // The brush along the edge of the fallen gallery, [-448, 128, 128] to
+    // [-352, 640, 136].
+    const formats::Vec3 in{-400.0f, 400.0f, 132.0f};
+    CHECK_FALSE(world.trace(in, in, {0, 0, 0}, {0, 0, 0}, contents::Water, kNoEntity).start_solid);
+}
+
 TEST_CASE("Water: a sound going in and coming out, and each second of swimming up") {
     const auto dir = test::game_dir();
     if (!dir) {
@@ -212,7 +247,7 @@ TEST_CASE("Water: a sound going in and coming out, and each second of swimming u
     CHECK(splashes() - before == 1 + (held - 1) / 50);
 }
 
-TEST_CASE("Water: where two pushes overlap the one listed first in the map wins: hw_warrens_1's drain") {
+TEST_CASE("Water: where two pushes overlap both act: hw_warrens_1's drain") {
     const auto dir = test::game_dir();
     if (!dir) {
         return;
@@ -236,8 +271,42 @@ TEST_CASE("Water: where two pushes overlap the one listed first in the map wins:
     REQUIRE(player.teleport(world, {5240.0f, 1400.0f, -450.0f}));
     player.move(world, {}, 0.02f);
     player.move(world, {}, 0.02f);
-    CHECK(player.velocity()[2] == doctest::Approx(-400.0f)); // Both: the first.
-    CHECK(std::abs(player.velocity()[0]) < 1.0f);
+    CHECK(player.velocity()[2] == doctest::Approx(-400.0f)); // Both.
+    CHECK(player.velocity()[0] == doctest::Approx(-400.0f));
+}
+
+TEST_CASE("Water: hw_warrens_1's open drain takes whoever comes in from the side down its shaft") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const formats::BspFile bsp = formats::parse_bsp(*fs.read("maps/hw_warrens_1.bsp"));
+    World world(bsp);
+    world.start();
+    Player& player = world.spawn_player();
+    for (const sim::EntityId id : world.find_by_name("Drain_Event_Relay")) {
+        world.fire_input(id, "Trigger", "", kNoEntity, kNoEntity);
+    }
+    for (int i = 0; i < 360; ++i) { // The water sinks, the hatch opens.
+        world.advance(1.0 / 30);
+        player.move(world, {}, 1.0f / 30);
+    }
+    // The rim is at z -593; they stood on its edge at x 5242.
+    for (const float x : {5232.0f, 5300.0f, 5450.0f}) {
+        for (const float y : {1360.0f, 1400.0f, 1440.0f}) {
+            CAPTURE(x);
+            CAPTURE(y);
+            REQUIRE(player.teleport(world, {x, y, -480.0f}));
+            float deepest = -480.0f;
+            for (int i = 0; i < 90 && deepest > -900.0f; ++i) {
+                world.advance(1.0 / 30);
+                player.move(world, {}, 1.0f / 30);
+                deepest = std::min(deepest, player.feet()[2]);
+            }
+            CHECK(deepest < -700.0f);
+        }
+    }
 }
 
 TEST_CASE("Water: a ring of splashes falling in, small ones wading, none under water or standing") {

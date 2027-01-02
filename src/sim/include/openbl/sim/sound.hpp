@@ -234,6 +234,10 @@ public:
     // kUnseen, until someone does or the mood is over; never while cops or
     // hunters pursue them. The mood itself and its outputs know nothing of it.
     bool hunted() const { return hunted_; }
+    // *OpenBL's:* the map plays a fight's track of its own everywhere
+    // (ambient_generic): the scheme's music is silent until it is over.
+    bool map_fight() const { return map_fight_; }
+    void note_map_fight(SoundId sound) { map_fight_sound_ = sound; }
     static constexpr double kSearchHeld = 4.0, kUnseen = 8.0;
     const std::array<Track, 4>& tracks() const { return tracks_; }
     const std::vector<Track>& fading() const { return fading_; }
@@ -278,6 +282,8 @@ private:
     std::vector<Random> randoms_;
     Mood mood_ = Mood::Calm;
     bool hunted_ = false;
+    bool map_fight_ = false;
+    SoundId map_fight_sound_ = 0;
     EntityId room_scheme_ = kNoEntity;
     int room_dsp_ = 0;
     int random_sounds_ = 0;

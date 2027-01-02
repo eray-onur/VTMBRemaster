@@ -17,6 +17,20 @@ bool lamp(const formats::BspWorldLight& l, bool any_bulb) {
             (any_bulb || (l.radius > 0.0f && l.radius <= ShaftLights::kMaxPointRadius)));
 }
 
+// A bulb straight under a spot light that shines down is no lamp of its own
+// but that one's light on the ground (hw_cemetery_1 has one 12 units over the
+// grass under each street lamp): the ground it lights passed for its fixture,
+// and the rays came out of the grass.
+bool lights_ground(const std::vector<formats::BspWorldLight>& lights, const formats::BspWorldLight& l) {
+    constexpr float kBeside = 8.0f, kAbove = 400.0f, kBelow = 48.0f;
+    return l.type == formats::BspLightType::Point &&
+           std::any_of(lights.begin(), lights.end(), [&](const formats::BspWorldLight& s) {
+               const float up = s.origin[2] - l.origin[2];
+               return s.type == formats::BspLightType::Spot && up > kBelow && up < kAbove && s.normal[2] < -0.9f &&
+                      std::hypot(s.origin[0] - l.origin[0], s.origin[1] - l.origin[1]) < kBeside;
+           });
+}
+
 } // namespace
 
 float shaft_strength(const formats::Vec3& intensity) {
@@ -48,7 +62,7 @@ void ShaftLights::update(const std::vector<formats::BspWorldLight>& lights, cons
         }
         const float dx = l.origin[0] - eye[0], dy = l.origin[1] - eye[1], dz = l.origin[2] - eye[2];
         const float distance = std::sqrt(dx * dx + dy * dy + dz * dz);
-        if (distance > kMaxDistance || !seen(l)) {
+        if (distance > kMaxDistance || !seen(l) || (!any_bulb_ && lights_ground(lights, l))) {
             continue;
         }
         // Stronger and nearer first (within 128 units, by strength alone).

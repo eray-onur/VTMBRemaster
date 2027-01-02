@@ -77,6 +77,12 @@ struct StaticAct {
     EntityId offender = kNoEntity; // Who to attack over it; none: only fled.
     EntityId owner = kNoEntity;    // What holds it (the body).
     std::uint32_t id = 0;          // Given as added.
+    // *OpenBL's:* false: others' doing, no business of the player's. Who sees
+    // it flees as ever, but tells neither the cops nor of a broken Masquerade.
+    // The original holds every body against the player, whoever killed it: two
+    // gangs of la_hub_1 fighting each other were a Criminal Violation (the
+    // owner's report).
+    bool players = true;
 };
 
 // What NPCs make of the player's acts, each perception tick (0.1 s): one
@@ -147,8 +153,9 @@ private:
     void sense(World& world);
     // `face`: over the player's looks alone (monstrous_visage), which an NPC
     // that only flees is scared by (add_scared) rather than a violation.
+    // `players`: StaticAct's.
     void react(World& world, EntityId npc, Witness& w, bool supernatural, int level, const formats::Vec3& where,
-               int flee, int attack, bool face = false);
+               int flee, int attack, bool face = false, bool players = true);
     // The player's think (0x10169c6e): one scared too many is a violation.
     void check_scared(World& world);
     void find_visage_threat(World& world);

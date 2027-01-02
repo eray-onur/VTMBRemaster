@@ -4,6 +4,7 @@
 #include "openbl/game/scripted_sequences.hpp"
 #include "openbl/game/session.hpp"
 #include "openbl/sim/camera_track.hpp"
+#include "openbl/sim/collision.hpp"
 #include "openbl/sim/damage.hpp"
 #include "openbl/sim/npc.hpp"
 #include "openbl/sim/player.hpp"
@@ -384,6 +385,66 @@ TEST_CASE("The player's controller NPC: made, followed, scripted, removed") {
     CHECK(world.player_controller() != npc);
     s.send("events_player", "RemoveDisciplinesNow");
     CHECK(world.player_controller() == sim::kNoEntity);
+}
+
+TEST_CASE("The player's controller NPC integration: made or teleported over the floor, it stands on it, and the player") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    game::Session session(fs, {"Brujah", false, [](std::string_view) {}, {}});
+    session.start("hw_cemetery_1");
+    sim::World& world = session.world();
+    REQUIRE(world.player());
+    sim::Player& player = *world.player();
+    world.advance(0.1);
+    constexpr std::int32_t kMask = sim::contents::Solid | sim::contents::Window | sim::contents::Grate |
+                                   sim::contents::Moveable | sim::contents::PlayerClip;
+    const auto over_floor = [&] {
+        const formats::Vec3 p = player.feet();
+        return p[2] - world.trace({p[0], p[1], p[2] + 2.0f}, {p[0], p[1], p[2] - 200.0f}, {-12, -12, 0}, {12, 12, 72}, kMask,
+                                  player.id(), world.player_controller())
+                          .end[2];
+    };
+    const formats::Vec3 start = player.feet();
+    // Caught in the middle of a jump (the warrens' Tzimisce scene).
+    REQUIRE(player.teleport(world, {start[0], start[1], start[2] + 40.0f}));
+    REQUIRE(world.create_player_controller() != sim::kNoEntity);
+    CHECK(std::abs(over_floor()) < 2.5f);
+    // Romero's end: its mark is some units over the grass.
+    const auto mark = world.find_by_name("end_teleport_player");
+    REQUIRE(!mark.empty());
+    world.fire_input(mark.front(), "Teleport", "", sim::kNoEntity, sim::kNoEntity);
+    CHECK(player.feet()[0] == doctest::Approx(1450.62f));
+    CHECK(std::abs(over_floor()) < 2.5f);
+}
+
+TEST_CASE("The player's controller NPC integration: put on a script's mark over the floor, it comes down") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    game::Session session(fs, {"Brujah", false, [](std::string_view) {}, {}});
+    session.start("hw_warrens_3");
+    sim::World& world = session.world();
+    REQUIRE(world.player());
+    world.advance(0.1);
+    // By the door, for the script looks 512 units round its mark (and the
+    // map has made a controller as it loaded, which holds the player).
+    world.remove_player_controller();
+    REQUIRE(world.player()->teleport(world, {700.0f, 2795.0f, -724.0f}));
+    REQUIRE(world.create_player_controller() != sim::kNoEntity);
+    const auto script = world.find_by_name("Shot1_player_sequence");
+    REQUIRE(!script.empty());
+    world.fire_input(script.front(), "BeginSequence", "", sim::kNoEntity, sim::kNoEntity);
+    world.advance(0.2);
+    const formats::Vec3 p = world.player()->feet();
+    const formats::Vec3 mark = world.entity(script.front())->position();
+    CHECK(p[0] == doctest::Approx(mark[0]));
+    CHECK(p[2] == doctest::Approx(-728.97f).epsilon(0.0001)); // The floor.
+    CHECK(mark[2] > p[2] + 2.0f);
 }
 
 // The trial's end: its last camera key unhides a trigger_changelevel that

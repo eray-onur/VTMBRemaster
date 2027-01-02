@@ -1023,9 +1023,12 @@ void SoundSchemes::update(World& world, double dt_seconds) {
         hunted_ = true; // They are still at it. (Once they give up, it stays till the mood goes.)
     }
     // It fades one music track up to its full volume and the other two down.
-    tracks_[kMusic].target = mood_ == Mood::Calm ? tracks_[kMusic].full : 0.0f;
-    tracks_[kCombat].target = mood_ == Mood::Combat ? tracks_[kCombat].full : 0.0f;
-    tracks_[kAlert].target = mood_ == Mood::Alert ? tracks_[kAlert].full : 0.0f;
+    // (*OpenBL's:* none while the map plays a fight's track of its own, as
+    // hw_cemetery_1 does through its quest's last 50 seconds: two at once.)
+    map_fight_ = map_fight_sound_ && world.sound_playing(map_fight_sound_);
+    tracks_[kMusic].target = mood_ == Mood::Calm && !map_fight_ ? tracks_[kMusic].full : 0.0f;
+    tracks_[kCombat].target = mood_ == Mood::Combat && !map_fight_ ? tracks_[kCombat].full : 0.0f;
+    tracks_[kAlert].target = mood_ == Mood::Alert && !map_fight_ ? tracks_[kAlert].full : 0.0f;
     for (Track& t : tracks_) {
         if (!t.file.empty()) {
             step(world, t, dt);
@@ -1299,6 +1302,11 @@ public:
     }
 
 private:
+    // A fight's music by its name ("Music/Creepy_Ambience_Combat.mp3").
+    static bool fight_track(std::string_view message) {
+        const std::string file = formats::normalize_game_path(message);
+        return file.starts_with("music/") && file.find("combat") != std::string::npos;
+    }
     // Volume units (0..100) per 0.2 s step for a fade over `seconds`.
     static int step_for(float seconds) {
         return seconds > 0.0f ? static_cast<int>(100.0f / seconds * 0.2f) : 0;
@@ -1336,7 +1344,11 @@ private:
         s.pitch = std::clamp(number("pitch", 100), 1.0f, 255.0f) / 100.0f;
         s.loop = number("flag_force_looping") != 0;
         s.dry = number("flag_no_sfx") != 0;
+        const bool fight = (spawnflags() & 1) && fight_track(s.path);
         sound_ = s.path.empty() ? 0 : world.start_sound(std::move(s));
+        if (fight && sound_) {
+            world.sound_schemes().note_map_fight(sound_);
+        }
         if (fading_in_) {
             set_next_think(world.time() + 0.2);
         }

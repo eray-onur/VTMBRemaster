@@ -118,6 +118,42 @@ TEST_CASE("Level changes: the trigger, the landmark offset, arriving, revisiting
     CHECK(scripted->landmark == "elsewhere");
 }
 
+TEST_CASE("Level changes: nobody acts before who speaks to the player as they arrive has spoken") {
+    // Ming Xiao by Hallowbrook's door (la_hub_1), three seconds on.
+    const Rules rules = test::character_rules();
+    const auto arrive = [&](const char* delay, const char* hates) {
+        auto w = std::make_unique<World>(map_from(std::string(R"(
+{ "classname" "worldspawn" }
+{ "classname" "info_landmark" "targetname" "door" "origin" "0 0 0" "OnEnterMapHere" "ming,StartPlayerDialog,,)") +
+                                                  delay + R"(,-1,," }
+{ "classname" "npc_VHumanCombatant" "targetname" "ming" "origin" "100 0 0" "dialogname" "dlg/ming.dlg" "player_reaction" ")" +
+                                                  hates + R"(" }
+)"));
+        w->set_rules(&rules);
+        w->start(false);
+        LevelChange c;
+        c.landmark = "door";
+        w->arrive(c, Character::from_template(rules, "Player_Malkavian", 1));
+        return w;
+    };
+    const auto w = arrive("3", "D_NU 0");
+    CHECK(w->awaits_talk());
+    w->advance(2.9);
+    CHECK(w->awaits_talk());
+    w->advance(0.2);
+    CHECK(w->take_dialogue_request());
+    w->advance(1.0);
+    CHECK_FALSE(w->awaits_talk());
+    // Hurt meanwhile, the player is let go; one who will not speak, or only
+    // much later, holds nobody.
+    const auto hurt = arrive("3", "D_NU 0");
+    Character& me = *hurt->player()->character();
+    me.set("Health", me.current("Health") + 5);
+    CHECK_FALSE(hurt->awaits_talk());
+    CHECK_FALSE(arrive("3", "D_HT 5")->awaits_talk());
+    CHECK_FALSE(arrive("9", "D_NU 0")->awaits_talk());
+}
+
 TEST_CASE("Level changes: a session walks out of the White Cloud and back") {
     const auto dir = test::game_dir();
     if (!dir) {

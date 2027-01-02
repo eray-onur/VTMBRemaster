@@ -780,7 +780,11 @@ public:
 // inside (its first too, with OnStartTouch, as every trigger's):
 // - the player: its base velocity (Player::add_base_velocity); in water
 //   (FL_INWATER or FL_SWIM) its velocity is set to the push instead, while
-//   the speed is 0.1 or more;
+//   the speed is 0.1 or more. *OpenBL's:* two at once act together there
+//   (Player::push_in_water): by the one that sets it last alone, the pull
+//   down hw_warrens_1's drain held whoever came in from the side on the
+//   shaft's rim, its push towards the middle lost, until they drowned or
+//   gave up (the owner's report);
 // - a physics object (spawnflag 8): a force at its mass centre of the push
 //   x 100 x the step (IPhysicsObject::ApplyForceCenter, an impulse: as much
 //   as the push's speed each second to a 100 kg body);
@@ -884,7 +888,7 @@ private:
             }
             if (player->water_level() >= 1) {
                 if (std::abs(speed_) >= 0.1f) {
-                    player->set_velocity(v);
+                    player->push_in_water(v);
                 }
                 return;
             }

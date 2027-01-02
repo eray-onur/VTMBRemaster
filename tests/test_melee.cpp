@@ -2257,6 +2257,49 @@ TEST_CASE("Melee integration: an NPC with a gun shoots the player from where he 
     CHECK(shots <= 12);
     CHECK(tracers >= shots);
     CHECK(reloads >= 1);
+    // The player walks round him close by: between shots he holds his gun up
+    // (ACT_AIM), and it points at them through his shots too, his body
+    // turning and his aim dials the rest (0x102ab1e5, 0x102bf070).
+    int raised = 0, firing = 0, hip = 0, aside = 0, seen = 0;
+    float most_pitch = 0;
+    const float from = std::atan2(player.feet()[1] - at[1], player.feet()[0] - at[0]);
+    for (int i = 1; i <= 60 * 12; ++i) {
+        const float t = 30.0f + i / 60.0f, r = from + t * 1.0f;
+        player.teleport(world, {at[0] + 72.0f * std::cos(r), at[1] + 72.0f * std::sin(r), at[2]});
+        player.move(world, {}, 1.0f / 60.0f);
+        world.advance(1.0 / 60.0);
+        combat.update(world, actions, player, t, rng);
+        combat.take_tracers();
+        actions.update(world, t);
+        const auto* p = actions.playing(gun);
+        if (!p || i < 60) {
+            continue;
+        }
+        raised += p->activity == "ACT_AIM_SMITH" ? 1 : 0;
+        hip += p->activity == "ACT_IDLE_SMITH" ? 1 : 0;
+        const bool shot = p->activity == "ACT_RANGE_ATTACK_SMITH";
+        firing += shot ? 1 : 0;
+        if (!shot && p->activity != "ACT_AIM_SMITH") {
+            continue;
+        }
+        float yaw = 0;
+        for (const auto& [name, value] : p->poses) {
+            yaw = name == "aim_yaw" ? value : yaw;
+            most_pitch = name == "aim_pitch" ? std::max(most_pitch, std::abs(value)) : most_pitch;
+        }
+        const formats::Vec3 stood = world.entity(gun)->position();
+        const float to = std::atan2(player.feet()[1] - stood[1], player.feet()[0] - stood[0]) * 57.29578f;
+        ++seen;
+        aside += std::abs(std::remainder(world.entity(gun)->yaw() + yaw - 7.5f - to, 360.0f)) > 10.0f ? 1 : 0;
+    }
+    MESSAGE(raised << " frames with the gun up, " << hip << " at the hip, " << firing << " firing; " << aside << " of "
+                   << seen << " off the player; pitch to " << most_pitch);
+    CHECK(raised > 0);
+    CHECK(firing > 0);
+    CHECK(hip == 0);
+    CHECK(aside * 20 < seen);
+    CHECK(most_pitch > 3.0f);
+    CHECK(most_pitch <= 45.0f);
 }
 
 TEST_CASE("Melee integration: a friend in a gunman's way holds his fire, then sends him round for a clear shot") {

@@ -69,6 +69,17 @@ constexpr float kDegrees = 57.29577951308232f;
 // How far a shot reaches (vampire.dll's bullet function, 0x102387b0).
 constexpr float kShotReach = 56755.84f;
 constexpr float kTurnRate = 360.0f;  // Degrees a second, turning to face the player.
+constexpr float kAimMost = 45.0f;    // The most a gunman's aim dials turn either way (0x1049949c).
+constexpr float kAimAside = 7.5f;    // Added to the way to his enemy before his facing is taken off (0x1049ae9c).
+constexpr float kAimRate = 360.0f;   // Degrees a second his dials turn at (OpenBL's).
+
+// A gunman stands with his gun up (ACT_AIM, which the guns' tables turn into
+// their own); a model without it stands as it did.
+void stand_aiming(sim::World& world, NpcActions& actions, sim::EntityId id, const std::string& suffix, float time) {
+    if (!actions.loop(world, id, "ACT_AIM_" + suffix, time) && !actions.loop(world, id, "ACT_IDLE_" + suffix, time)) {
+        actions.loop(world, id, "ACT_IDLE", time);
+    }
+}
 // A friend in a gunman's line of fire (0x1026dfd0): how long one look at them
 // blocks his shot, and how long blocked without a break has him move.
 constexpr float kBlockedHold = 1.5f, kBlockedExtended = 2.5f;
@@ -1340,6 +1351,18 @@ void npc_step(sim::World& world, sim::Entity& e, float dx, float dy, bool aside,
                 }
             }
         }
+        // Deeper in the floor, by up to a step: up out of it, and set down
+        // on it there. Maps stand NPCs so (hw_warrens_4's Nosferatu, 7 units
+        // inside a sloping floor, who is to fight the two creatures beyond
+        // and never left his spot: the owner's report). (OpenBL's.)
+        for (float rise = 5.0f; rise <= kStepSize; rise += 1.0f) {
+            const formats::Vec3 spot{lifted[0], lifted[1], lifted[2] + rise};
+            if (!world.trace(spot, spot, hull.mins, hull.maxs, mask, e.id(), passes).start_solid) {
+                const sim::Trace floor = world.trace(spot, {spot[0], spot[1], p[2]}, hull.mins, hull.maxs, mask, e.id(), passes);
+                e.place(world, {p[0], p[1], floor.start_solid ? p[2] + rise : floor.end[2]}, e.yaw());
+                return;
+            }
+        }
         return;
     }
     if (!aside && t.fraction < 1.0f && (t.contents & sim::contents::Monster)) {
@@ -2079,6 +2102,17 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
             continue;
         }
         if (actions.reacting(id)) {
+            // Firing, he keeps turning to whom he shoots at (the attack
+            // task's run, 0x102ab1e5): they may have walked past him since.
+            const NpcActions::Playing* shot = f.ranged && f.cover.hint == sim::kNoEntity ? actions.playing(id) : nullptr;
+            if (shot && formats::iequals(shot->activity, "ACT_RANGE_ATTACK_" + f.suffix) && (sees || f.shoots_at)) {
+                const formats::Vec3& to = f.shoots_at ? *f.shoots_at : target;
+                const float off = std::remainder(std::atan2(to[1] - at[1], to[0] - at[0]) * kDegrees - e->yaw(), 360.0f);
+                const float turn = std::clamp(off, -kTurnRate * dt, kTurnRate * dt);
+                if (turn != 0.0f) {
+                    e->face(world, e->yaw() + turn);
+                }
+            }
             // Knocked back, blocking, dodging, firing: what it did in the
             // melee is over (but a step back or an attack's last frames,
             // which are its own).
@@ -2087,6 +2121,7 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
             }
             continue;
         }
+        f.shoots_at.reset();
         // Its progress: stuck a while, the way is looked for again; a hunt's
         // chase stuck longer hunts where it stands.
         if (std::hypot(at[0] - f.stood[0], at[1] - f.stood[1]) > 1.0f) {
@@ -2554,12 +2589,10 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
             continue; // Held by a friend in the way, or going round them.
         }
         if (f.ranged) {
-            // Aiming (its weapon's idle), then firing every while: the
-            // NPC_Attack_Rate's pause at its base range, by the distance
-            // (npc_shot_pause).
-            if (!actions.loop(world, id, "ACT_IDLE_" + f.suffix, time)) {
-                actions.loop(world, id, "ACT_IDLE", time);
-            }
+            // Aiming, the gun up (TASK_WAIT_ATTACK_TIME1's ACT_AIM,
+            // 0x102a33e3), then firing every while: the NPC_Attack_Rate's
+            // pause at its base range, by the distance (npc_shot_pause).
+            stand_aiming(world, actions, id, f.suffix, time);
             if (!f.aiming) {
                 f.aiming = true;
                 f.next_attack = std::max(f.next_attack, time + std::uniform_real_distribution<float>(0.5f, 1.0f)(rng));
@@ -2571,6 +2604,7 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
             continue;
         }
     }
+    aim_dials(world, actions, player, dt);
     // The weapons changed (each makes its fighter anew).
     updating_ = false;
     for (const sim::EntityId id : std::exchange(rearm_due_, {})) {
@@ -2580,6 +2614,38 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
         change_weapon(world, id, time, rng);
     }
     return blows;
+}
+
+void NpcCombat::aim_dials(sim::World& world, NpcActions& actions, const sim::Player& player, float dt) {
+    for (auto& [id, f] : fighters_) {
+        if (!f.ranged || !actions.playing(id)) {
+            continue;
+        }
+        const sim::Entity* e = world.entity(id);
+        const sim::Entity* other = f.foe == sim::kNoEntity ? nullptr : world.entity(f.foe);
+        float pitch = 0, yaw = 0;
+        // (Not before he has seen them, nor with his fight over.)
+        if (e && f.hostile && f.next_look < 0 && (f.foe == sim::kNoEntity || other)) {
+            const Foe foe = other ? Foe::of(world, *other) : Foe::of(player);
+            const formats::Vec3 feet = f.lost_at < 0 ? foe.feet() : f.known;
+            const formats::Vec3 to = f.shoots_at ? *f.shoots_at
+                                                 : formats::Vec3{feet[0] + foe.lean[0], feet[1] + foe.lean[1], feet[2] + foe.middle()};
+            const formats::Vec3 eyes = sim::npc_eye(world, *e);
+            const float dx = to[0] - eyes[0], dy = to[1] - eyes[1];
+            pitch = std::clamp(-std::atan2(to[2] - eyes[2], std::hypot(dx, dy)) * kDegrees, -kAimMost, kAimMost);
+            yaw = std::clamp(std::remainder(std::atan2(dy, dx) * kDegrees + kAimAside - e->yaw(), 360.0f), -kAimMost, kAimMost);
+        }
+        // (*OpenBL's:* eased, as the original's clients ease what the server sends.)
+        const float step = kAimRate * dt;
+        const float up = std::clamp(pitch - f.aim_pitch, -step, step), aside = std::clamp(yaw - f.aim_yaw, -step, step);
+        f.aim_pitch += up;
+        f.aim_yaw += aside;
+        actions.set_pose(id, "aim_pitch", f.aim_pitch);
+        actions.set_pose(id, "aim_yaw", f.aim_yaw);
+        if (up != 0.0f || aside != 0.0f) {
+            world.touch();
+        }
+    }
 }
 
 void NpcCombat::stray_shot(sim::World& world, sim::EntityId id, const formats::Vec3& muzzle, const formats::Vec3& dir) {
@@ -2771,9 +2837,8 @@ bool NpcCombat::shoot_hint_think(sim::World& world, NpcActions& actions, const F
         e.face(world, e.yaw() + turn);
     }
     f.path.clear();
-    if (!actions.loop(world, id, "ACT_IDLE_" + f.suffix, time)) {
-        actions.loop(world, id, "ACT_IDLE", time);
-    }
+    f.shoots_at = p;
+    stand_aiming(world, actions, id, f.suffix, time);
     if (!f.aiming) {
         f.aiming = true;
         f.next_attack = std::max(f.next_attack, time + std::uniform_real_distribution<float>(0.5f, 1.0f)(rng));

@@ -340,6 +340,6 @@ Nine stereos in nine maps play Deb of Night's radio show: `sm_pawnshop_1` and `l
 
 - `RandomAnimation` (one prop, `hw_609_1`), `OnAnimationLoop` (no map connects it).
 - A prop's collision does not follow its animation.
-- An ornament's own skin changes (`FadeToSkin`, Eugene's axes). An entity's own `FadeToSkin` is built: the model takes the skin (`CBaseAnimating`, `0x1008d520`), at once in OpenBL where the original's client fades to it over the `SetSkinFadeTime` (`0x1008d5f0`).
+- An ornament's own skin changes (`FadeToSkin`, Eugene's axes). An entity's own `FadeToSkin` is built: the model takes the skin (`CBaseAnimating`, `0x1008d520`), at once in OpenBL where the original's client fades to it over the `SetSkinFadeTime` (`0x1008d5f0`). Characters take it too (since 2027-01-02): `hw_warrens_5`'s Gary stands in his model's transparent skin until he says "Boo!", and stayed unseen after it.
 - Seven ornament owners also carry the same weapon as equipment; both are drawn, one over the other.
 - `env_shake`'s physics and rope flags.

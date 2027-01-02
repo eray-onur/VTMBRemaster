@@ -223,6 +223,10 @@ public:
     // nor on a ladder, which take none; then it is gone, until pushed again.
     void add_base_velocity(World& world, const formats::Vec3& push);
     const formats::Vec3& base_velocity() const { return base_velocity_; }
+    // A trigger_push in water sets the velocity. *OpenBL's:* several touched
+    // in one step act together, along each axis the strongest of them; in
+    // the original the last touched is the only one (TriggerPush, triggers.cpp).
+    void push_in_water(const formats::Vec3& push);
     // The room type a trigger_environmental_audio gives it while touched
     // (CBasePlayer +0x1e08, set with the frame at +0x1e0c by 0x101753a0;
     // -1 none), and the room DSP it sends the client each update
@@ -605,6 +609,7 @@ private:
     formats::Vec3 velocity_{};
     formats::Vec3 base_velocity_{}; // Pushed since the last move (add_base_velocity).
     bool base_set_ = false;         // FL_BASEVELOCITY.
+    bool water_pushed_ = false;     // Pushed in water since the last move (push_in_water).
     int room_type_ = -1;
     std::uint64_t room_frame_ = 0;
     bool deafened_ = false;

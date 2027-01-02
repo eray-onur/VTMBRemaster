@@ -80,12 +80,14 @@ The other pages mark the same things as *OpenBL's*. A new difference in how the 
 | **A frenzy with the hands full** (agreed; Alternative Balancing) | A check during a feed or a stealth kill counts as resisted, and none comes for 120 s | It waits, and is rolled as soon as the player's hands are free | [frenzy.md](scripting/frenzy.md#hands-full) |
 | A feed nobody saw begin, in a safe area or Elysium | Everyone on the map stands still until it is over | They go on with what they were doing, and only do not notice | [areas.md](scripting/areas.md#a-feed-nobody-sees-begin) |
 | The Beast's choice of prey | Whoever it can reach, hates the player, or is in sight, before the nearest | The nearest; one it gets no closer to is let be for three seconds and the next taken | [frenzy.md](scripting/frenzy.md#openbl) |
+| Feeding while looking down | The reach ends nearer the steeper the look: somebody who cowers low in a corner cannot be fed on | A level reach is tried too | [feeding.md](scripting/feeding.md#who-can-be-fed-on) |
 
 ## The camera and the controls
 
 | What | In the original | In OpenBL | More |
 |---|---|---|---|
 | **The camera and walls** (agreed) | A camera trailing a moving player can go into a wall | It stops at the wall | [CAMERA.md](CAMERA.md#out-of-the-walls) |
+| **The feeding camera and walls** (agreed) | The cameras that circle a feed, a seduction and the player's death go through walls | They stop at the wall, drawing in before it and out again past it | [feeding.md](scripting/feeding.md#the-feeding-camera-and-walls) |
 | **The camera in conversations** (agreed) | It can stop with its angle on the speaker's chest | It ends up aimed at their face | [camera_shots.md](formats/camera_shots.md#ends-up-aimed) |
 | **Aiming in third person** (agreed) | A shot goes along the eyes' line, over what the crosshair covers | It goes where the crosshair points. An option of the Gameplay page brings the original's back | [CAMERA.md](CAMERA.md#aiming-in-third-person) |
 | **Where shots start** (agreed) | At the player's eyes, in both views; tracers and bolts are seen to come from the head | In third person at the gun's muzzle, a crossbow's groove or the throwing hand, and they go from there to what the crosshair covers. In first person the shot is the eyes' still, but its streak or bolt is seen to leave the weapon. An NPC's streak leaves their gun too; what they hit is worked out as before | [CAMERA.md](CAMERA.md#from-the-muzzle) |
@@ -96,6 +98,8 @@ The other pages mark the same things as *OpenBL's*. A new difference in how the 
 | **Holstering** (agreed) | Putting a melee weapon away goes back to first person, and a gun taken back goes to the view last chosen for guns | The view stays as it is, both ways. Only a melee weapon taken out in first person changes it, as it is fought with in third | [melee.md](scripting/melee.md#holstering) |
 | Field of view and frame rate | Fixed; a wider screen sees no more | Options, and a wider screen sees more at the sides | [UI.md](UI.md#options) |
 | Ladders | The climb slows to a crawl near 45 degrees down | Full speed, whatever the view; and the side keys do not slide the player off the edge | [movement.md](scripting/movement.md#ladders) |
+| Swimming at the surface | Whoever swims on stays waist-high out of the water | They settle back into it, but for where a shore is to be climbed | [movement.md](scripting/movement.md#water) |
+| Two currents at once | The last one touched wins | Both pull | [triggers.md](scripting/triggers.md) |
 | Dancing and planting a bomb | The view stays as it is; no change of it was found | Seen in third person while they last, so that they can be seen | [triggers.md](scripting/triggers.md#dance-floors) |
 | A window or a talk opening | The player slides to a stop | They stop at once | [UI.md](UI.md#windows-and-the-game) |
 | **During a stealth kill** (the owner's wish) | The weapon in hand does nothing and cannot be changed; the other keys were not traced | No key does anything until the victim is dead, but for looking about and the main menu | [stealth_kills.md](scripting/stealth_kills.md#nothing-else-meanwhile) |
@@ -110,6 +114,7 @@ The other pages mark the same things as *OpenBL's*. A new difference in how the 
 | Followers left behind | One that finds no way to the player over the map's graph stands where it is until they come back into sight, as Johansen can in the Society's caves | It goes the way the player went | [followers.md](scripting/followers.md#what-a-follower-does) |
 | **Giving up a chase** (agreed) | 73 recorded lines that never play; one time in four the line for losing sight of somebody | The other three times, one of the group says it is giving up | [voices.md](scripting/voices.md#barks) |
 | **Animals as witnesses** (agreed; Alternative Balancing) | A rat, a cat or a dog that sees a crime brings the police, or costs a Masquerade violation, as a person does; one whose template a mod marks "always innocent" costs Humanity when killed | They tell nobody, and killing or draining one never costs Humanity | [reactions.md](scripting/reactions.md#animals) |
+| **Others' crimes** (agreed) | Everybody found dead counts as the player's crime, whoever killed them, and another vampire's visible power as the player's breach of the Masquerade | Those whom other people kill are still fled from, but bring neither a violation nor the police on the player; other vampires' powers are theirs to answer for | [reactions.md](scripting/reactions.md#others-doing) |
 | **Dead rats and cats** | Their models have no ragdoll and no death animation: killed, they should stop where they stand | They fall over and lie there | [animals.md](scripting/animals.md#dead) |
 | Crowds on the pavements | Walkers are solid to each other and can stand held up | They step round each other, look for another way round, and slip through somebody who stands in the only one | [scripted_sequences.md](scripting/scripted_sequences.md#the-walk) |
 | Fighters in each other's way | Solid to each other | One who is held up by a friend for a second and a half slips through them | [melee.md](scripting/melee.md#npcs-fighting-back) |
@@ -117,6 +122,10 @@ The other pages mark the same things as *OpenBL's*. A new difference in how the 
 | A place somebody stands on | May be chosen all the same | Not chosen while there is another | [interesting_places.md](scripting/interesting_places.md#where-openbl-differs) |
 | Frightened with the way blocked | Not traced | Cowers where they are after a second and a half | [reactions.md](scripting/reactions.md#what-they-do) |
 | Coming up to the player to talk | Not traced for one who is held up | After 3 s with no way on, the talk begins from where they stand | [dialogue.md](formats/dialogue.md) |
+| A player who walks off meanwhile | They go to where the player stood and talk from there, however far off the player is by then | They follow | [dialogue.md](formats/dialogue.md) |
+| The Tzimisce creations | One whose way to the player is too narrow for it gives up and hides; not seen played | They go to the nearest place they fit, and strike from there | [tzimisce.md](scripting/tzimisce.md) |
+| The cemetery's zombies and the gates | Half of them may pick the place beyond a gate that still stands, and look about for a way to it | They go for the gate | [zombies.md](scripting/zombies.md#the-gates) |
+| Turning somebody who talks | A script may take anybody, talkers too | Only to turn them | [scripted_sequences.md](scripting/scripted_sequences.md#taking-an-npc) |
 | A door blocked by the one who opened it | They step back, let it be for 5 to 20 s and try again | It opens through them | [movement.md](scripting/movement.md#moving-brushes) |
 | Pushing vases and crates (`func_pushable`) | Not traced: the player's physics shadow pushes them | They slide without tipping, at the same speed whatever the player's own | [physics.md](scripting/physics.md#func_pushable) |
 | The bar across the temple's doors | Damped so that nothing moves it; what the hand makes of that was not traced | Lifted off with Strength 3, and it falls when let go | [physics.md](scripting/physics.md#func_pushable) |
@@ -135,3 +144,5 @@ The other pages mark the same things as *OpenBL's*. A new difference in how the 
 | A name in character creation | May be left empty | Must be given | [UI.md](UI.md#character-creation) |
 | The pits of the Giovanni crypts | The grates that fall open under the player are marked to be climbed, but only a strip at the hinge can be | They are climbed | [movement.md](scripting/movement.md#ladders) |
 | A camera's ride through a scene | Holds the player only where the map has something hold them | Always holds the player | [camera_tracks.md](scripting/camera_tracks.md#where-openbl-differs) |
+| Somebody about to speak as the player arrives | The player can act, and strike them, in the second before they speak; struck, Ming Xiao never talks and the story stops | The player's keys do nothing until they begin | [maps.md](formats/maps.md) |
+| The cemetery's last minute | Not traced: the map plays a fight's music of its own beside the usual one | Only the map's | [AUDIO.md](AUDIO.md#sound-schemes) |

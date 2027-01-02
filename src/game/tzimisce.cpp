@@ -977,12 +977,54 @@ void Tzimisce::fail(sim::World& world, NpcActions& actions, sim::Player& player,
     }
 }
 
+// *OpenBL's:* where its wide box (70 units) fits nearest a place it goes to,
+// within 48 units; the place itself if nowhere. No node can be walked to
+// from where the box is in a wall, so a player who went along the walls and
+// the pillars was out of its reach by every way, and it hid from them for
+// 20 seconds, over and over, and never attacked (the owner's report).
+formats::Vec3 Tzimisce::room_near(const sim::World& world, sim::EntityId id, const formats::Vec3& goal) {
+    const sim::Entity* e = world.entity(id);
+    if (!e) {
+        return goal;
+    }
+    const sim::NpcHull hull = sim::npc_hull(*e);
+    constexpr std::int32_t kMask = sim::contents::Solid | sim::contents::Window | sim::contents::Grate |
+                                   sim::contents::Moveable | sim::contents::MonsterClip;
+    // (From above a step: the floor's own slope is no wall.)
+    const auto fits = [&](const formats::Vec3& at) {
+        const formats::Vec3 up{at[0], at[1], at[2] + 18.0f};
+        return !world.trace(up, up, hull.mins, {hull.maxs[0], hull.maxs[1], hull.maxs[2] - 18.0f}, kMask, id).start_solid;
+    };
+    if (fits(goal)) {
+        return goal;
+    }
+    const formats::Vec3 from = e->position();
+    const float first = std::atan2(from[1] - goal[1], from[0] - goal[0]); // Its own side first.
+    for (float r = 8.0f; r <= 48.0f; r += 8.0f) {
+        for (int k = 0; k < 16; ++k) {
+            const float a = first + static_cast<float>((k + 1) / 2) * (k % 2 ? 1.0f : -1.0f) * 0.3926991f;
+            const formats::Vec3 at{goal[0] + std::cos(a) * r, goal[1] + std::sin(a) * r, goal[2]};
+            // (On the same side of a thin wall as the place.)
+            const formats::Vec3 chest{goal[0], goal[1], goal[2] + 40.0f}, there{at[0], at[1], at[2] + 40.0f};
+            if (fits(at) && world.trace(chest, there, {0, 0, 0}, {0, 0, 0}, kMask, id).fraction >= 1.0f) {
+                return at;
+            }
+        }
+    }
+    return goal;
+}
+
 std::optional<bool> Tzimisce::walk(sim::World& world, NpcActions& actions, sim::EntityId id, Creation& c,
-                                   const formats::Vec3& goal, bool run, float reach, float time, float dt) {
+                                   const formats::Vec3& place, bool run, float reach, float time, float dt) {
     sim::Entity* e = world.entity(id);
     if (!e) {
         return std::nullopt;
     }
+    if (!c.roomy_for || distance(*c.roomy_for, place) > 4.0f) {
+        c.roomy_for = place;
+        c.roomy = room_near(world, id, place);
+    }
+    const formats::Vec3 goal = c.roomy;
     // Carrying, every way is walked with the body (ACT_WALK_BODY_L).
     const char* act = c.carrying ? "ACT_WALK_BODY_L" : run ? "ACT_RUN" : "ACT_WALK";
     const auto there = npc_walk_to(world, actions, graph(), *e, c.walk, goal, act, reach, time, dt);

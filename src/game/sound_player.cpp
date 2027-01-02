@@ -496,7 +496,7 @@ void SoundPlayer::update_music(const sim::World& world, const Listener& listener
     for (std::size_t i = 0; i < music_tracks_.size(); ++i) {
         const Schemes::Track& from = tracks[Schemes::kMusic + i];
         Music::Track& t = music_tracks_[i];
-        if (from.file.empty()) {
+        if (from.file.empty() || schemes.map_fight()) { // (The map plays a fight's track itself.)
             t = {};
             continue;
         }

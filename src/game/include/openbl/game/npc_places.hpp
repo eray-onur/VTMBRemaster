@@ -178,6 +178,7 @@ private:
     void leave(sim::World& world, NpcActions& actions, sim::EntityId id, Visitor& v, bool stop);
     // Tells the NPC whether a blow would be its death where it is (sim::Npc::place_death).
     void arm_death(sim::World& world, sim::EntityId id);
+    bool shut_off(const sim::World& world, const sim::Entity& npc, const sim::InterestingPlace& place) const;
     sim::EntityId find_place(sim::World& world, const sim::Entity& npc, const Visitor& v, std::mt19937& rng) const;
     void start_activity(sim::World& world, NpcActions& actions, sim::EntityId id, Visitor& v, const PlaceType& type,
                         float time, std::mt19937& rng);

@@ -316,8 +316,9 @@ void DisciplineVictims::start(sim::World& world, NpcActions& actions, NpcCombat&
             if (npc->ming_xiao_tentacle() && !npc->ming_xiao_tentacle()->played_death_anim) {
                 npc->make_oblivious(world);
                 if (const sim::Player* p = world.player()) {
-                    world.reactions().add_static_act(
-                        {true, npc->position(), 2, world.time() + 2.0, p->id(), hit.target});
+                    const bool players = hit.caster == p->id();
+                    world.reactions().add_static_act({true, npc->position(), 2, world.time() + 2.0,
+                                                      players ? p->id() : sim::kNoEntity, hit.target, 0, players});
                 }
             }
             sim::ming_xiao_blood_boil(world, *npc);
@@ -416,8 +417,10 @@ bool DisciplineVictims::start_chain(sim::World& world, NpcActions& actions, NpcC
         v.knockout = formats::iequals(schedule, "SCHED_TROIKA_KNOCKOUT");
         combat.interrupt(hit.target);
         if (chain.act > 0 && p) {
-            world.reactions().add_static_act(
-                {true, e->position(), chain.act, world.time() + 2.0, p->id(), hit.target});
+            // (*OpenBL's:* another's power is not the player's offence.)
+            const bool players = hit.caster == p->id();
+            world.reactions().add_static_act({true, e->position(), chain.act, world.time() + 2.0,
+                                              players ? p->id() : sim::kNoEntity, hit.target, 0, players});
         }
         // The way in, held at its end when it is the whole and a death
         // (TASK_PLAY_DEATH_SEQUENCE). Blood Boil's is a plain

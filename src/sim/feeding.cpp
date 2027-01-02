@@ -57,8 +57,10 @@ bool general_flag(const formats::CharTemplate& t, std::string_view key) {
 
 } // namespace
 
-EntityId find_feed_victim(World& world, const Player& player, float pitch, float yaw) {
-    // 32 ahead and 32 below, in the view's frame.
+namespace {
+
+// 32 ahead and 32 below, in the view's frame.
+EntityId feed_sweep(World& world, const Player& player, float pitch, float yaw) {
     const float p = pitch * 3.14159265f / 180.0f, y = yaw * 3.14159265f / 180.0f;
     const formats::Vec3 forward{std::cos(p) * std::cos(y), std::cos(p) * std::sin(y), -std::sin(p)};
     const formats::Vec3 up{std::sin(p) * std::cos(y), std::sin(p) * std::sin(y), std::cos(p)};
@@ -75,6 +77,17 @@ EntityId find_feed_victim(World& world, const Player& player, float pitch, float
             return id;
         }
     }
+    return kNoEntity;
+}
+
+} // namespace
+
+EntityId find_feed_victim(World& world, const Player& player, float pitch, float yaw) {
+    if (const EntityId id = feed_sweep(world, player, pitch, yaw); id != kNoEntity) {
+        return id;
+    }
+    const float y = yaw * 3.14159265f / 180.0f;
+    const formats::Vec3 eye = player.eye();
     // Nothing in front: the nearest living rat in the cone (rat_feed_arc 90
     // degrees, rat_feed_radius 120 units; LookForGrappleVictim's RatFilter,
     // Classify 13) the eyes can see.
@@ -105,6 +118,13 @@ EntityId find_feed_victim(World& world, const Player& player, float pitch, float
         }
         nearest = id;
         best = distance;
+    }
+    // *OpenBL's:* the steeper the look down, the nearer the sweep ends to
+    // the player, at 45 degrees no way ahead at all: nobody was found in
+    // looking down at somebody cowering (the Hallowbrook's victims: the
+    // owner's report). Then whoever a level look would find.
+    if (nearest == kNoEntity && pitch > 0) {
+        return feed_sweep(world, player, 0.0f, yaw);
     }
     return nearest;
 }

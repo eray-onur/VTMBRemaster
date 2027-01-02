@@ -621,6 +621,8 @@ WorldRenderer::WorldRenderer(rhi::Device& device, MaterialSystem& materials, con
             const int screen = monitor >= 0 && mat.camera_feed ? monitor : -1;
             const bool skybox = inst.entity ? entity_in_skybox : in_skybox[f] != 0;
             stats_.skybox_faces += skybox;
+            int owner = kUnordered;
+            std::int64_t owner_id = 0;
             if (mat.water && !mat.skip) {
                 // Only the upward-facing faces are water surfaces. From below
                 // they are drawn with the $bottommaterial, so the undersides
@@ -636,9 +638,13 @@ WorldRenderer::WorldRenderer(rhi::Device& device, MaterialSystem& materials, con
                 WaterPlane& p = water_planes_[plane_index];
                 // The first material decides the plane's water fog.
                 p.fog_material = p.fog_material ? p.fog_material : &mat;
+                // Each plane's faces are batches of their own: whether the
+                // eye is under the surface goes by the batch's height
+                // (draw_water). Until 2027-01-02 hw_warrens_1's water at
+                // four heights was one batch, and was drawn as seen from
+                // below by an eye above it.
+                owner_id = static_cast<std::int64_t>(plane_index);
             }
-            int owner = kUnordered;
-            std::int64_t owner_id = 0;
             if ((mat.translucent || mat.modulate || portal_window) && !mat.water) {
                 if (inst.entity) {
                     owner = kEntity;

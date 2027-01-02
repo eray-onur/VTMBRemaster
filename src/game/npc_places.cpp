@@ -297,6 +297,35 @@ void NpcPlaces::leave(sim::World& world, NpcActions& actions, sim::EntityId id, 
     v.walk = {};
 }
 
+// *OpenBL's:* whether a gate still whole (a prop_destructable) bars the way
+// from `npc` to a place. hw_cemetery_1's zombies may pick the place beyond
+// the north gate while it stands, as the original's: here half of them did,
+// and shuffled along the gate looking for another way for up to a minute
+// before they picked the gate itself (the owner's report).
+bool NpcPlaces::shut_off(const sim::World& world, const sim::Entity& npc, const sim::InterestingPlace& place) const {
+    if (world.find_by_class("prop_destructable").empty()) {
+        return false;
+    }
+    const sim::NpcHull hull = sim::npc_hull(npc);
+    const formats::Vec3 mins{hull.mins[0], hull.mins[1], hull.mins[2] + 18.0f};
+    const auto barred = [&](const formats::Vec3& a, const formats::Vec3& b) {
+        const sim::Trace t = world.trace(a, b, mins, hull.maxs, sim::contents::Solid, npc.id());
+        const sim::Entity* hit = t.entity > 0 ? world.entity(static_cast<sim::EntityId>(t.entity)) : nullptr;
+        return hit && hit->classname() == "prop_destructable";
+    };
+    formats::Vec3 from = npc.position();
+    const formats::Vec3 goal = place.position();
+    if (graph_) {
+        for (const formats::Vec3& node : graph_->path(world, npc.id(), from, goal)) {
+            if (barred(from, node)) {
+                return true;
+            }
+            from = node;
+        }
+    }
+    return barred(from, goal);
+}
+
 sim::EntityId NpcPlaces::find_place(sim::World& world, const sim::Entity& npc, const Visitor& v,
                                     std::mt19937& rng) const {
     // BuildCandidateList (0x102db470): the places of the best rating that
@@ -304,9 +333,11 @@ sim::EntityId NpcPlaces::find_place(sim::World& world, const sim::Entity& npc, c
     // random (0x102db590). With none at all, the last one again.
     const std::uint32_t groups = sim::place_groups(npc.value("interesting_place_groups"));
     const formats::Vec3 at = npc.position();
+    const bool zombie = sim::zombie_class(npc.classname());
     const auto usable = [&](sim::EntityId id) {
         const auto* p = dynamic_cast<const sim::InterestingPlace*>(world.entity(id));
-        return p && types_.find(p->type()) && p->open_to(groups, at) ? p : nullptr;
+        return p && types_.find(p->type()) && p->open_to(groups, at) && !(zombie && shut_off(world, npc, *p)) ? p
+                                                                                                             : nullptr;
     };
     // *OpenBL's:* a place for one that someone else stands on is left out
     // while another of its rating is to be had. The original counts a

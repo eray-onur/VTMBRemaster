@@ -24,6 +24,7 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <map>
 #include <random>
 #include <set>
 #include <string>
@@ -898,6 +899,62 @@ TEST_CASE("Zombies: a gate zombie goes to its place and bangs the gate; struck, 
     CHECK(zombies.fighting(banger));
     CHECK(zombies.driving(banger));
     CHECK(places.stage(banger) == game::NpcPlaces::Stage::None);
+}
+
+TEST_CASE("Zombies integration: the cemetery's gate zombies pick the gates, not the place beyond one that stands") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    game::Session session(fs, {"Brujah", false, [](std::string_view) {}, {}});
+    session.start("hw_cemetery_1");
+    World& world = session.world();
+    REQUIRE(world.player());
+    world.advance(0.1);
+    world.player()->teleport(world, {2300, -2560, -357});
+    for (const char* makers : {"zombie_gate_1", "zombie_gate_2", "zombie_gate_3", "zombie_gate_4"}) {
+        for (const EntityId id : world.find_by_name(makers)) {
+            world.fire_input(id, "Enable", "", kNoEntity, kNoEntity);
+        }
+    }
+    world.advance(12.0);
+    const auto graph = game::NavGraph::load(fs, "hw_cemetery_1");
+    REQUIRE(graph);
+    const auto picks = [&](unsigned seed) {
+        game::NpcActions actions(fs);
+        game::NpcPlaces places(fs);
+        places.reset(&*graph);
+        std::mt19937 rng(seed);
+        std::map<std::string, int> to;
+        for (float t = 1; t < 1.5f; t += 0.1f) {
+            places.update(world, actions, t, 0.1f, rng, [](EntityId) { return game::NpcOwner::Idle; });
+            for (const std::string& line : places.take_log()) {
+                for (const char* name : {"gate_north (", "gate_south (", "zom_escape ("}) {
+                    to[name] += line.find("goes to") != std::string::npos && line.find(name) != std::string::npos;
+                }
+            }
+        }
+        return to;
+    };
+    for (unsigned seed = 1; seed <= 4; ++seed) {
+        auto to = picks(seed);
+        CHECK(to["gate_north ("] >= 2);
+        CHECK(to["gate_south ("] >= 2);
+        CHECK(to["zom_escape ("] == 0);
+    }
+    // The gate gone, they go through.
+    for (const char* gate : {"gate_north", "gate_north_block"}) {
+        for (const EntityId id : world.find_by_name(gate)) {
+            world.fire_input(id, "Kill", "", kNoEntity, kNoEntity);
+        }
+    }
+    world.advance(0.1);
+    int through = 0;
+    for (unsigned seed = 1; seed <= 4; ++seed) {
+        through += picks(seed)["zom_escape ("];
+    }
+    CHECK(through >= 2);
 }
 
 TEST_CASE("The damage fade: red on any hit, held 0.3 s and gone over 0.1 s; grey under Fortitude") {

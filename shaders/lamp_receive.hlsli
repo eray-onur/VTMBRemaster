@@ -27,6 +27,9 @@ static const float kLampOffsetTexels = 2.0;
 // And what is nearer the lamp by less than this is not in the way: units,
 // and a share of the depth (world.hlsl's lamp_blocked has the same two).
 static const float2 kLampBias = float2(1.0, 0.006);
+// The cosine from a triangle's seen side to its normal below which the
+// normal is on the other side of it.
+static const float kLampOtherSide = -0.25;
 // Nothing at the map's rim, coming in over this share of its width.
 static const float kLampRim = 1.0 / 24.0;
 
@@ -36,8 +39,8 @@ static const float kLampRim = 1.0 / 24.0;
 // projection's [2][2] and [3][2], the lamp's reach (negative for a bulb or a wide spot, whose
 // map is six views and whose three rows give the point from the lamp along
 // the world's axes), its weight (0: none).
-// `face`: across the triangle's own plane, of any length and either way
-// round: the cross product of the point's change across and down the
+// `face`: across the triangle's own plane, of any length, towards the
+// viewer: the cross product of the point's change across and down the
 // screen (taken where every pixel of the triangle is still drawn).
 float lamp_reaches(Texture2D<float> map, float4 rx, float4 ry, float4 rw, float4 info, float3 lamp, float3 p,
                    float3 n, float3 face) {
@@ -54,7 +57,10 @@ float lamp_reaches(Texture2D<float> map, float4 rx, float4 ry, float4 rw, float4
     if (dot(n, to) <= 0.0) {
         return 1.0; // Turned from the lamp: it has none of its light to lose.
     }
-    // The triangle's plane, on the side the normal is. One turned from the
+    // The triangle's plane, on the side that is seen, unless the normal is
+    // clearly on the other. (Until 2027-01-02 on the normal's side always:
+    // the normals of a tram's window frames lie along their faces, and the
+    // last digits said from pixel to pixel which side that was.) One turned from the
     // lamp while its smoothed normal still faces it (the far side of a
     // barrel's round) is left its light, which that normal brings to
     // nothing: in the map it lies behind the barrel's near side, and its
@@ -63,7 +69,7 @@ float lamp_reaches(Texture2D<float> map, float4 rx, float4 ry, float4 rw, float4
     const float g2 = dot(face, face);
     if (g2 > 1e-20) {
         g = face * rsqrt(g2);
-        g = dot(g, n) < 0.0 ? -g : g;
+        g = dot(g, n) < kLampOtherSide ? -g : g;
         if (dot(g, to) <= 0.0) {
             return 1.0;
         }

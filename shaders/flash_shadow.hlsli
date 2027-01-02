@@ -17,7 +17,7 @@ static const float2 kFlashBias = float2(0.5, 0.01);
 
 // The share of a flash's light that reaches the point `v` from it, 0 to 1;
 // `n`: the unit normal there; `face`: across the triangle's own plane, of
-// any length and either way round (lamp_reaches'). All along the world's
+// any length, towards the viewer (lamp_reaches'). All along the world's
 // axes.
 float flash_reaches(Texture2D<float> map, float3 v, float3 n, float3 face) {
     if (dot(n, v) >= 0.0) {
@@ -27,7 +27,7 @@ float flash_reaches(Texture2D<float> map, float3 v, float3 n, float3 face) {
     const float g2 = dot(face, face);
     if (g2 > 1e-20) {
         face *= rsqrt(g2);
-        n = dot(face, n) < 0.0 ? -face : face;
+        n = dot(face, n) < -0.25 ? -face : face; // (lamp_reaches' kLampOtherSide.)
         if (dot(n, v) >= 0.0) {
             return 1.0;
         }

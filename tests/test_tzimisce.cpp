@@ -5,6 +5,7 @@
 #include "openbl/game/nav.hpp"
 #include "openbl/game/npc_actions.hpp"
 #include "openbl/game/ragdoll.hpp"
+#include "openbl/game/session.hpp"
 #include "openbl/game/tzimisce.hpp"
 #include "openbl/game/tzimisce_headclaw.hpp"
 #include "openbl/sim/collision.hpp"
@@ -177,6 +178,47 @@ struct Warrens {
 };
 
 } // namespace
+
+TEST_CASE("Tzimisce integration: a player who stands against a wall can be got at") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    // The first creation's room in hw_warrens_3: its box is 70 units wide,
+    // and there is no room for it where a player stands by a wall.
+    const vfs::GameFileSystem fs(*dir);
+    game::Session session(fs, {});
+    session.start("hw_warrens_3");
+    sim::World& w = session.world();
+    w.advance(0.1);
+    const sim::EntityId id = w.find_by_name("tzimisce").front();
+    w.fire_input(id, "ScriptUnhide", "", sim::kNoEntity, sim::kNoEntity);
+    const auto graph = game::NavGraph::load(fs, "hw_warrens_3");
+    REQUIRE(graph);
+    const formats::Vec3 from{1267.0f, 2916.0f, -729.0f};
+    w.entity(id)->place(w, from, 0.0f);
+    sim::Player& player = *w.player();
+    int walls = 0, before = 0, now = 0;
+    for (float y = 2400.0f; y <= 3080.0f; y += 40.0f) {
+        for (float x = 560.0f; x <= 1560.0f; x += 40.0f) {
+            if (!player.teleport(w, {x, y, -724.0f}) || std::abs(player.feet()[0] - x) > 4.0f) {
+                continue;
+            }
+            const formats::Vec3 at = player.feet(), room = game::Tzimisce::room_near(w, id, at);
+            if (room == at) {
+                continue; // It fits there itself.
+            }
+            ++walls;
+            before += game::NavGraph::clear(w, id, from, at) || !graph->path(w, id, from, at).empty();
+            now += game::NavGraph::clear(w, id, from, room) || !graph->path(w, id, from, room).empty();
+        }
+    }
+    MESSAGE(walls << " places by the walls, a way to " << before << " of them, near them to " << now);
+    CHECK(walls > 20);
+    CHECK(before * 2 < walls);
+    CHECK(now * 10 > walls * 9);
+}
 
 TEST_CASE("Tzimisce integration: the spider chick's sentences; its steps shake the screen, its swishes") {
     const auto dir = test::game_dir();

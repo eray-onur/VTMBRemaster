@@ -2,6 +2,7 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <vector>
 
@@ -92,6 +93,20 @@ TEST_CASE("Light shafts: the lamps picked, as OpenBL's game::ShaftLights picks t
 
     picked.reset();
     CHECK(picked.lights().empty());
+
+    // A bulb straight under a spot that shines down is that one's light on
+    // the ground, as under hw_cemetery_1's street lamps: no rays from there.
+    // One beside it is a lamp, and so is one just under the spot.
+    std::vector<formats::BspWorldLight> street(4, light(0, 4000, formats::BspLightType::Point));
+    street[0].type = formats::BspLightType::Spot;
+    street[1].origin = {0, 0, -103};
+    street[2].origin = {40, 0, -103};
+    street[3].origin = {0, 0, -10};
+    picked.update(street, {0, 0, 0}, styles, [](const formats::BspWorldLight&) { return true; }, 0.0f);
+    std::vector<std::size_t> lamps = picked_lights(picked);
+    std::sort(lamps.begin(), lamps.end());
+    CHECK(lamps == std::vector<std::size_t>{0, 2, 3});
+    picked.reset();
 
     // With any bulb counted (the lamp streaks'), the two fill lights are lamps too.
     game::ShaftLights any(true);

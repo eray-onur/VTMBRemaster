@@ -103,3 +103,24 @@ TEST_CASE("Chase integration: fighters who run after the player get on, at 30 fr
     CHECK(runs_on_the_spot(fs, "sm_warehouse_1", "npc_VHumanCombatant", 2, 90) < 0.5f);
     CHECK(runs_on_the_spot(fs, "la_museum_1", "npc_VHumanCombatant", 3, 90) < 1.0f);
 }
+
+TEST_CASE("Chase integration: an NPC the map stands inside the floor walks out of it: hw_warrens_4's Nosferatu") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    game::Session session(fs, {"Brujah", false, [](std::string_view) {}, {}});
+    session.start("hw_warrens_4");
+    sim::World& world = session.world();
+    world.advance(0.1);
+    const auto found = world.find_by_name("scene_nos");
+    REQUIRE(!found.empty());
+    sim::Entity& e = *world.entity(found.front());
+    const formats::Vec3 from = e.position();
+    for (int i = 0; i < 60; ++i) { // Towards the creature he is to fight, 1,070 units west.
+        game::npc_step(world, e, -3.0f, 0.0f);
+    }
+    CHECK(e.position()[0] < from[0] - 120.0f);
+    CHECK(std::abs(e.position()[2] - from[2]) < 40.0f);
+}

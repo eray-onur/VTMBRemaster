@@ -1894,9 +1894,13 @@ public:
         // suicides): no blow makes it flinch, dodge or block out of it.
         // Burning, its schedule has no interrupts: no blow moves it either
         // (SCHED_TROIKA_ONFIRE, docs/scripting/damage.md#catching-fire).
+        // Nor does one in the player's embrace or stealth kill, a schedule of
+        // its own till the release: another's shot that met it had it stagger
+        // and stand by with its gun, the player's arms about nobody (the
+        // owner's report, feeding in a frenzy).
         npc_actions_.set_unmoved(
             [this](sim::EntityId id) {
-                return discipline_victims_.doomed(id) || npc_fires_.burning(id) || hengeyokai_.stunned(id) ||
+                return feed_animation_.victim() == id || stealth_kill_.victim() == id || discipline_victims_.doomed(id) || npc_fires_.burning(id) || hengeyokai_.stunned(id) ||
                        gargoyle_.schedule(id) == game::Gargoyle::Sched::Death;
             });
         // Fleeing, cowering or suspicious (NPC_STATE_FLEEING, _COWERING,
@@ -1995,7 +1999,7 @@ public:
         });
         // A scripted_sequence that does not override takes no NPC that
         // fights, flees, talks or is held (CanPlaySequence).
-        simulation_->set_npc_busy([this](sim::EntityId id) { return taken_from_scripts(id); });
+        simulation_->set_npc_busy([this](sim::EntityId id, bool turns) { return taken_from_scripts(id, turns); });
         // Models the scripts or a loaded game changed from the map's (the
         // Embrace's sire and stakers, dressed by the player's clan as the
         // map starts), before the weapons are put in their hands.
@@ -2540,7 +2544,10 @@ public:
         using platform::Key;
         // During a stealth kill no key or button does anything
         // (docs/scripting/stealth_kills.md#nothing-else-meanwhile).
-        platform::Input input = stealth_kill_.active() ? platform::Input{} : given;
+        // Nor while somebody is about to speak to the player who has just
+        // come to the map (OpenBL's: World::awaits_talk).
+        platform::Input input =
+            stealth_kill_.active() || simulation_->awaits_talk() ? platform::Input{} : given;
         sim::UserCommand cmd;
         cmd.forward = (command_down(input, "+forward") ? 1.0f : 0.0f) - (command_down(input, "+back") ? 1.0f : 0.0f);
         cmd.forward = std::clamp(cmd.forward + camera.mouse_forward, -1.0f, 1.0f); // Mouse look off.
@@ -3693,17 +3700,17 @@ public:
         // the body faded out of the stealth kill.
         const float look_pitch = shot_player_angles_ ? shot_player_angles_->x : camera.pitch;
         const float look_yaw = shot_player_angles_ ? shot_player_angles_->y : camera.yaw;
+        const game::CameraTrace camera_trace = [&](const formats::Vec3& from, const formats::Vec3& to, float r) {
+            constexpr std::int32_t mask =
+                sim::contents::Solid | sim::contents::Window | sim::contents::Grate | sim::contents::Moveable;
+            const sim::Trace t = simulation_->trace(from, to, {-r, -r, -r}, {r, r, r}, mask, self);
+            return game::CameraHit{t.start_solid ? 0.0f : t.fraction, t.normal};
+        };
         const game::CameraView view = third_person_.update(
             {eye[0] - lean[0] - cover_step_[0], eye[1] - lean[1] - cover_step_[1], eye[2] - lean[2] - cover_camera_},
             look_pitch,
             look_yaw + view_cvars_.cam_yaw * third_person_.transition(),
-            camera_mode_.third_person(), dt,
-            [&](const formats::Vec3& from, const formats::Vec3& to, float r) {
-                constexpr std::int32_t mask =
-                    sim::contents::Solid | sim::contents::Window | sim::contents::Grate | sim::contents::Moveable;
-                const sim::Trace t = simulation_->trace(from, to, {-r, -r, -r}, {r, r, r}, mask, self);
-                return game::CameraHit{t.start_solid ? 0.0f : t.fraction, t.normal};
-            });
+            camera_mode_.third_person(), dt, camera_trace);
         view_from(camera, view);
         third_person_arm_ = {view.position[0] - eye[0], view.position[1] - eye[1], view.position[2] - eye[2]};
         // The feeding camera, circling up and away from the eyes, eased in
@@ -3717,11 +3724,12 @@ public:
         feed_blend_ = std::clamp(feed_blend_ + (feed_camera ? 2.0f : -2.0f) * dt, 0.0f, 1.0f);
         if (feed_blend_ > 0.0f) {
             const float since = fight_clock_ - feed_bitten_at_.value_or(feed_started_);
-            const game::CameraView fv =
-                game::blend_views(feed_eye_, view,
-                                  seduced_ ? game::seduction_view(feed_eye_, feed_yaw_, since)
-                                           : game::feeding_view(feed_eye_, feed_yaw_, since),
-                                  feed_blend_);
+            const auto circle = [&](float t) {
+                return seduced_ ? game::seduction_view(feed_eye_, feed_yaw_, t) : game::feeding_view(feed_eye_, feed_yaw_, t);
+            };
+            const game::CameraView fv = circle_room_.hold(
+                feed_eye_, game::blend_views(feed_eye_, view, circle(since), feed_blend_),
+                [&](float s) { return circle(since + s).position; }, dt, camera_trace);
             camera.render_from = app::Camera::Eye{{fv.position[0], fv.position[1], fv.position[2]}, fv.pitch, fv.yaw};
         } else if (feed_view_held_ && !feed_animation_.active() && player.feeding() == sim::kNoEntity) {
             feed_view_held_ = false;
@@ -3764,6 +3772,7 @@ public:
                 settle_zoom(camera);
                 died_at_ = fight_clock_;
                 death_eye_ = eye;
+                circle_room_.reset();
                 death_yaw_ = camera.yaw;
                 camera_mode_.set_third_person(true);
                 const formats::Vec3 v = player.velocity();
@@ -3773,8 +3782,11 @@ public:
                 camera_mode_.set_third_person(true); // Whatever held the view until now (the war form's) let it go.
             }
             death_blend_ = std::min(death_blend_ + 2.0f * dt, 1.0f);
-            const game::CameraView dv = game::blend_views(
-                death_eye_, view, game::death_view(death_eye_, death_yaw_, fight_clock_ - *died_at_), death_blend_);
+            const float since = fight_clock_ - *died_at_;
+            const auto circle = [&](float t) { return game::death_view(death_eye_, death_yaw_, t); };
+            const game::CameraView dv = circle_room_.hold(
+                death_eye_, game::blend_views(death_eye_, view, circle(since), death_blend_),
+                [&](float s) { return circle(since + s).position; }, dt, camera_trace);
             camera.render_from = app::Camera::Eye{{dv.position[0], dv.position[1], dv.position[2]}, dv.pitch, dv.yaw};
         } else if (died_at_) {
             // Alive again (a game loaded): the body stands, the view as ever.
@@ -3790,7 +3802,10 @@ public:
         // The body, while the view is not wholly at the eyes: an attack under
         // way, else how it moves.
         game::BodyAnimation animation = body_animator_.update(
-            player.velocity(), player.body_yaw(), player.on_ground(), player.jumping(), player.crouched(),
+            player.velocity(), player.body_yaw(),
+            // (A controller stands in for it: an NPC, which has no fall of
+            // its own to play, wherever a script puts it.)
+            player.on_ground() || simulation_->player_controller() != sim::kNoEntity, player.jumping(), player.crouched(),
             player.settings.walk_speed, player.wish_speed(), dt, player.water_level(), player.on_ladder() ? 1 : 0);
         // The weapon's stance (docs/CAMERA.md#weapon-stances): SetAnimation's
         // activity, ACT_AIM standing and the plain walk and run while the
@@ -3855,6 +3870,7 @@ public:
             // circles and the yaw it turns from.
             feed_bitten_at_ = fight_clock_;
             feed_eye_ = player.eye();
+            circle_room_.reset();
             feed_yaw_ = camera.yaw;
             std::cout << "feed: bites " << fight_clock_ - feed_started_ << " s in\n";
         }
@@ -16460,13 +16476,24 @@ private:
     }
     // Something a scripted_sequence gives way to has the NPC (unless the
     // script cannot be interrupted): a fight, a flight, a hold.
-    bool taken_from_scripts(sim::EntityId id) {
+    bool taken_from_scripts(sim::EntityId id, bool only_turns = false) {
         const sim::Player* p = simulation_->player();
+        // One that only turns it takes an NPC that talks too: Mitnick, and
+        // Imalia, look round from what they are at by a line of their own
+        // (the warrens' MitnickTurn(), ImaliaTurn()). The original asks
+        // nothing about talking at all (CanPlaySequence, vampire.dll
+        // 0x10278090: alive, and idle or alert); that no other script takes
+        // a talker is OpenBL's.
+        if (const sim::Npc* npc = only_turns ? nullptr : simulation_->entity(id) ? simulation_->entity(id)->as_npc() : nullptr;
+            npc && npc->script() != sim::kNoEntity) {
+            const auto* script = dynamic_cast<const sim::ScriptedSequence*>(simulation_->entity(npc->script()));
+            only_turns = script && script->only_turns();
+        }
         const auto reaction = npc_reactions_.state(id);
         return npc_combat_.fighting(id) || reaction == game::NpcReactions::State::Fleeing ||
                reaction == game::NpcReactions::State::Cowering ||
-               reaction == game::NpcReactions::State::Sheltering || talking(id) || discipline_victims_.held(id) ||
-               feed_animation_.victim() == id || stealth_kill_.victim() == id ||
+               reaction == game::NpcReactions::State::Sheltering || (talking(id) && !only_turns) ||
+               discipline_victims_.held(id) || feed_animation_.victim() == id || stealth_kill_.victim() == id ||
                (p && p->feeding() == id) || npc_fires_.burning(id) || npc_actions_.thrown(id);
     }
     // What its SCHED_TROIKA_ONFIRE gives way to (the original's forced
@@ -16706,6 +16733,7 @@ private:
     formats::Vec3 death_eye_{};
     float death_yaw_ = 0, death_blend_ = 0;
     formats::Vec3 feed_eye_{};
+    game::CircleRoom circle_room_; // The feeding camera's and the death camera's.
     std::size_t items_drawn_ = 0; // Entities looked at for item models.
     bool guarding_ = false;          // TAB held, fists readied, or a block playing.
     game::Guard guard_;              // When it was raised.
@@ -23287,8 +23315,13 @@ int run(const Options& given, Display& kept, Run& state) {
                                          static_cast<float>(scene_clock) - picked_at);
                     dialogue_box->fade(dt); // The replies' own alpha (docs/UI.md#replies-fading-in).
                 }
+                // (Only the flight a conversation opens with holds it back: in
+                // client.dll nothing but the camera itself reads whether it
+                // has arrived, 0x10001fe0's +0x4c0. A map's shot may never
+                // arrive, as the one of Gary's voice, which drifts to where
+                // he stands unseen at 10 units a second.)
                 const bool box_up = conversation && dialogue_box->has_content() &&
-                                    (!shot_camera || shot_camera->reached());
+                                    (!shot_camera || shot_cine || box_seen || shot_camera->reached());
                 const float ui_dt = std::min(dt, 0.1f);
                 // A camera track has the view: the HUD is gone at once and
                 // whole, its notices waiting, and is back when the track

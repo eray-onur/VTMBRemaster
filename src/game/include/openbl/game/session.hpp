@@ -176,7 +176,8 @@ public:
         // Where it heads: the player's feet as it set off, kept
         // (TASK_GET_PATH_TO_PLAYER_FOR_DIALOG's goal is a place, GOALTYPE_LOCATION
         // at the player's origin, 0x102a4c7a, not the player: the path's goal,
-        // 0x1030b990, does not follow them).
+        // 0x1030b990, does not follow them). *OpenBL's:* set anew once they
+        // are farther from it than the reach.
         formats::Vec3 goal{};
         // It walks (ACT_WALK), set off within its distance, else runs, the
         // choice made as it sets off (TASK_WALK_RUN_PATH_FOR_DIALOG's start,
@@ -186,6 +187,7 @@ public:
         float nearest = 1e30f; // The nearest it has got to the goal,
         double nearest_at = 0; // and when.
         bool blocked = false;  // No way there at the last look (approach_blocked).
+        bool followed = false; // The player went off, and it after them (OpenBL's: advance).
     };
     const std::optional<Approach>& approach() const { return approach_; }
     // How near its goal an approach ends (dialog_reach).

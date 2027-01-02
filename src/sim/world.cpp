@@ -1304,8 +1304,11 @@ EntityId World::create_player_controller() {
     entities_[controller_]->script_hidden_ = false;
     spawn(controller_);
     // The player stands where it stood, still: its commands are dropped from
-    // now on, so a run would never end.
-    player.follow(*this, feet, player.facing());
+    // now on, so a run would never end. One caught in a jump or a fall comes
+    // down with the controller, which the original lets fall (spawnflag 4)
+    // and Npc::settle has put on the floor: the player hung in the air
+    // through the warrens' Tzimisce scene (the owner's report).
+    player.follow(*this, entities_[controller_]->position(), player.facing());
     touch();
     return controller_;
 }
@@ -2124,7 +2127,7 @@ bool World::hurt_npc(EntityId id, float points, int bits, EntityId attacker, con
     }
     if (points > 0) {
         note_damage({id, points, bits, attacker});
-        make_noise(NoiseType::NpcTakeDamage, e->origin(), id);
+        make_noise(NoiseType::NpcTakeDamage, e->position(), id); // (Where it is, not its place in the map.)
         if (player_ && attacker == player_->id()) {
             perception_.struck_by_player(*this, id);
         }
@@ -2308,9 +2311,15 @@ void World::die(EntityId id, Entity& entity, const Character& character, EntityI
     e->fire_output(*this, "OnDeath", attacker);
     mark_dead(id);
     maker_child_died(*this, id);
-    // The body: a static criminal act of 3 for good (0x102bf340; reactions.md).
-    const formats::Vec3 body = e->origin();
-    reactions_.add_static_act({false, {body[0], body[1], body[2] + 16.0f}, 3, 1e30, kNoEntity, id});
+    // The body: a static criminal act of 3 for good (0x102bf340; reactions.md),
+    // where it lies. Until 2027-01-02 it was where the map had put them.
+    const formats::Vec3 body = e->position();
+    // (The player's doing unless another NPC killed it, one that is not with
+    // the player: a follower, or one possessed. What else kills, a prop, a
+    // fire, a fall, may well come of them.)
+    const auto* killer = attacker == id ? nullptr : dynamic_cast<const Npc*>(this->entity(attacker));
+    const bool players = !killer || attacker == controller_ || (player_ && killer->follower_boss(*this) == player_->id());
+    reactions_.add_static_act({false, {body[0], body[1], body[2] + 16.0f}, 3, 1e30, kNoEntity, id, 0, players});
     if (player_ && attacker == player_->id()) {
         // The player's kill (CNPC_VPlayerController::Event_TookLife): a
         // criminal act of 4, and an innocent's costs Humanity
@@ -2713,6 +2722,35 @@ bool World::teleport_player(std::string_view name) {
     return true;
 }
 
+bool World::awaits_talk() const {
+    if (!awaited_talk_ || time_ >= awaited_talk_->until || !player_ || player_->dead()) {
+        return false;
+    }
+    const Character* c = player_->character();
+    return !c || c->current("Health") <= awaited_talk_->damage;
+}
+
+void World::await_talk(EntityId landmark) {
+    constexpr double kLongest = 5.0; // One asked for later is no arrival's.
+    constexpr double kThink = 0.5;   // And the speaker's own think to begin it.
+    awaited_talk_.reset();
+    for (auto events = events_; !events.empty(); events.pop()) {
+        const Event& e = events.top();
+        if (e.time > time_ + kLongest) {
+            break;
+        }
+        if (e.script || e.caller != landmark ||
+            (!iequals(e.input, "StartPlayerDialog") && !iequals(e.input, "StartPlayerDialogRemote"))) {
+            continue;
+        }
+        const auto speakers = find_by_name(e.target);
+        if (std::any_of(speakers.begin(), speakers.end(), [&](EntityId id) { return entities_[id]->talks(); })) {
+            const Character* c = player_ ? player_->character() : nullptr;
+            awaited_talk_ = AwaitedTalk{e.time + kThink, c ? c->current("Health") : 0};
+        }
+    }
+}
+
 Player& World::arrive(const LevelChange& change, Character character, bool crouched) {
     Player& player = spawn_player();
     player.take_stance(crouched);
@@ -2750,6 +2788,7 @@ Player& World::arrive(const LevelChange& change, Character character, bool crouc
     }
     if (mark_entity) {
         mark_entity->fire_output(*this, "OnEnterMapHere", player.id());
+        await_talk(mark_entity->id());
         // The cops that came along (CBasePlayer, 0x1017f170, the landmark its
         // own activator): the cars for those a cop wait area left waiting
         // outside (none; one car for 1 or 2; two for 3 or 4; none for more),

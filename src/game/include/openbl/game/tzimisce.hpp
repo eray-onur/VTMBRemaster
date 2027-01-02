@@ -184,6 +184,10 @@ class Tzimisce {
     // What is in its way, pushed aside (FindObstruction, PushObstruction):
     // tzimisce_obstruction_lookahead, _scalar, _z.
 
+
+    // Where its box fits nearest a place it goes to (OpenBL's).
+    static formats::Vec3 room_near(const sim::World& world, sim::EntityId id, const formats::Vec3& goal);
+
   private:
     struct Creation {
         State state = State::Idle;
@@ -221,6 +225,8 @@ class Tzimisce {
         float moved_at = 0; // When its walk last got on.
         formats::Vec3 moved_from{};
         NpcWalk walk;
+        std::optional<formats::Vec3> roomy_for; // The place it goes to, and where its box
+        formats::Vec3 roomy{};                  // fits nearest it (room_near).
         MeleeMoves moves;
         bool moves_read = false;
         MeleeFighter fighter;

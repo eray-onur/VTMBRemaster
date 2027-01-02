@@ -129,6 +129,8 @@ Not built: NPCs kicking doors in.
 
 **The level** (Source's `CheckWater`; `Player::check_water`, `water_level()`): a point an inch above the feet in water is level 1, the middle of the hull (36 up) level 2, the eyes level 3. At level 1 the player wades: the footsteps sound of the water's surface material (`surfaceproperties.txt`'s `water`, `slime`, ... by the leaf water's texinfo) instead of the floor's. Landing in water at any level hurts nothing (`Player::land`; the original's `CheckFalling` likewise).
 
+**Shadow brushes are no water** (since 2027-01-02, the owner's report). A brush of `tools/tools_shadow` (944 in 57 maps; it only casts a shadow in the bake) has water's bit `0x20` beside one of its own, `0x100`, which no brush of water has. OpenBL took it for water, and the player splashed walking along the edges of `hw_chinese_1`'s fallen gallery. The original asks the leaf's contents (`GetPointContents`), which hold no detail brush.
+
 **Swimming** (from level 2; `vampire.dll`'s `WaterMove`, `0x101200c0`; `Player::swim`). The keys move along the view, forward by its pitch as well, so looking down and pressing forward dives. The speed wanted is 0.8 of the pace the keys give on the ground. The water takes the speed times `sv_friction` (4) each second, and the gain is `sv_accelerate`'s (10); `sv_waterfriction` and `sv_wateraccelerate` are registered and never read. No gravity. What is Bloodlines' own goes by the neck, a point half-way between the eyes and three quarters of the hull (59 up):
 
 | The neck | No key down | Looking up and swimming on |
@@ -138,6 +140,8 @@ Not built: NPCs kicking doors in.
 | Out of the water | Settles back, 40 a second wanted | Goes on level, at most waist-high out: no swimming out into the air |
 
 So a swimmer who lets go comes up and floats with the head out. The jump key (`CheckJumpButton`, `0x10122747`), off the bottom, gives the jump's own speed (185) upwards each move while it is held; on the bottom with the eyes out it is an ordinary jump. Under water (level 3) nothing is stood on.
+
+*OpenBL's* (2027-01-02, the owner's report): out of the water the swimmer settles back with a key down too. The original only takes the upward part away, so whoever came up and swam on went along with the waist out of the water, as if floating. The pull is gentler the nearer the neck is to the surface, and there is none within 32 units of a shore along the way swum, where the swimmer climbs out.
 
 **Out onto an edge** (`CheckWaterJump`, `0x1011fb50`; `Player::check_water_jump`): waist-deep, not sinking faster than 180 a second, moving (if at all) the way the view looks, with something solid on a line 24 units ahead from 8 above the hull's middle and nothing on one 64 above that, the player is pushed up at 260 and 50 a second into the edge, for up to two seconds or until out of the water (`WaterJump`, `0x1011ffe0`). The rise is kept while the waist is under and falls under half the gravity after. No key but the way forward is needed.
 

@@ -48,6 +48,8 @@ The combat branch of `SelectSchedule` (`0x103bbb21`), in order:
    - nearer: the walk.
    The run (`ACT_RUN`, 227 units a second) or the walk (`ACT_WALK`, 65) goes to the player, then it faces them and swings. The swing is the troika melee's choice among its two attacks, `Whole_Attack01` (weight 60) and `Whole_Attack02` (40): those made from this distance whose swing passes through where the player stands, by their weights.
 
+*OpenBL's* (`Creation::room_near`, 2027-01-02, the owner's report): it goes to where its wide box (70 units) fits nearest the player, within 48 units. No way leads to a place the box does not fit at, so a player who kept along the walls and pillars was out of its reach by every way, and it ran for cover for 20 s, over and over, and never attacked. Measured: a player standing against a wall is now struck nearly as often as one in the open. Test: "a player who stands against a wall can be got at" in `tests/test_tzimisce.cpp`.
+
 **The chase's failure** (`SCHED_VTZIMISCE_CHASE_ENEMY_FAILED`): it stops, then runs to cover from the player and waits there 15 to 20 s. With no cover it stands off, facing the player, 2 s at a time. The cover is the base's ([below](#cover)).
 
 ### Out of reach

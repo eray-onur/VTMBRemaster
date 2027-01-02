@@ -1001,7 +1001,9 @@ float3 lens_shine(float3 position, float3 normal, float3 world) {
 
 float4 ps_colour(VSOutput input) {
     // Across the triangle's own plane, for the lamps' shadows (here, before anything is cut out).
-    const float3 lamp_face = cross(ddx(input.model_position), ddy(input.model_position));
+    // (On its normal's side: a body's normals stand off its faces.)
+    float3 lamp_face = cross(ddx(input.model_position), ddy(input.model_position));
+    lamp_face = dot(lamp_face, input.model_normal) < 0.0 ? -lamp_face : lamp_face;
     float4 base = base_texture.Sample(texture_sampler, input.uv);
     // OpenBL's conversation face: how much of it shows on this draw (0: this is not the one, or not such a pass).
     const bool face_pass = pc.lights_block != 0 &&

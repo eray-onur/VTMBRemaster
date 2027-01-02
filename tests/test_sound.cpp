@@ -20,6 +20,7 @@
 
 #include <cmath>
 #include <cstring>
+#include <map>
 #include <set>
 
 using namespace openbl;
@@ -260,6 +261,46 @@ TEST_CASE("Sound schemes: tracks fade, the same file carries on, the mood picks 
     schemes.fade_out(world, 0.5f);
     world.advance(1.0);
     CHECK(world.sounds().empty());
+}
+
+TEST_CASE("Sound schemes: silent while the map plays a fight's track of its own, as in the cemetery's last minute") {
+    const formats::BspFile bsp = map_from(R"({ "classname" "worldspawn" }
+{ "classname" "ambient_generic" "targetname" "intense" "message" "Music/Creepy_Ambience_Combat.mp3" "health" "10" "spawnflags" "49" }
+{ "classname" "ambient_generic" "targetname" "stem" "message" "Music/Stems/stem12.mp3" "health" "10" "spawnflags" "49" })");
+    sim::World world(bsp);
+    world.start();
+    sim::SoundSchemes& schemes = world.sound_schemes();
+    formats::SoundScheme a;
+    a.ambient = formats::SchemeTrack{"area/wind.wav", 0.4f};
+    a.music = formats::SchemeTrack{"music/theme.mp3", 0.5f};
+    a.combat = formats::SchemeTrack{"music/crypts_combat.mp3", 0.8f};
+    schemes.fade_in(world, a, 1.0f);
+    const auto input = [&](const char* name, const char* what) {
+        world.fire_input(world.find_by_name(name).front(), what, "", sim::kNoEntity, sim::kNoEntity);
+    };
+    world.note_combat();
+    input("stem", "PlaySound"); // A stem goes over the music.
+    world.advance(2.0);
+    const auto& tracks = schemes.tracks();
+    CHECK_FALSE(schemes.map_fight());
+    CHECK(tracks[sim::SoundSchemes::kCombat].volume == doctest::Approx(0.8f));
+    input("intense", "PlaySound");
+    world.note_combat();
+    world.advance(2.0);
+    CHECK(schemes.map_fight());
+    CHECK(tracks[sim::SoundSchemes::kCombat].volume == 0.0f);
+    CHECK(tracks[sim::SoundSchemes::kAmbient].volume == doctest::Approx(0.4f));
+    CHECK(sound_of(world, "music/crypts_combat.mp3") == nullptr);
+    // It is over: the scheme's again.
+    for (const auto& [id, sound] : std::map(world.sounds().begin(), world.sounds().end())) {
+        if (sound.path.find("Creepy") != std::string::npos) {
+            world.stop_sound(id);
+        }
+    }
+    world.note_combat();
+    world.advance(2.0);
+    CHECK_FALSE(schemes.map_fight());
+    CHECK(tracks[sim::SoundSchemes::kCombat].volume == doctest::Approx(0.8f));
 }
 
 TEST_CASE("ambient_soundscheme: one at a time is on, so one replaced can be faded in again") {

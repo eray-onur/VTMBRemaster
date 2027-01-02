@@ -3406,6 +3406,21 @@ void CharacterRenderer::apply_state(Instance& inst, const EntityState& state, in
     constexpr int kRelightsPerFrame = 8;
     inst.hidden = state.hidden;
     inst.body = state.body;
+    // Its skin, as it is told (FadeToSkin, Skin): the warrens' Gary stands in
+    // his model's transparent one until he says "Boo!".
+    if (!inst.owner && inst.model && state.skin >= 0 && static_cast<std::size_t>(state.skin) < inst.model->skins.size() &&
+        static_cast<std::size_t>(state.skin) != inst.skin) {
+        inst.skin = static_cast<std::size_t>(state.skin);
+        inst.envmapped = inst.has_translucent = false;
+        for (const Mesh& mesh : inst.model->skins[inst.skin]) {
+            inst.envmapped = inst.envmapped || mesh.material->envmap;
+            inst.has_translucent = inst.has_translucent || mesh.material->translucent;
+        }
+        if (inst.envmapped) {
+            inst.cubemap = materials_.nearest_cubemap(
+                {inst.transform[12], inst.transform[13], inst.transform[14] + kLightingHeight});
+        }
+    }
     inst.frozen = state.frozen;
     inst.kindred = state.kindred;
     inst.unblinking = state.unblinking;
@@ -3471,6 +3486,17 @@ void CharacterRenderer::apply_state(Instance& inst, const EntityState& state, in
             inst.player->set_pose_parameter(name, value);
         }
     }
+    // (One no longer given, its actions over, is at rest again: a gunman's
+    // aim with his fight.)
+    std::erase_if(inst.poses, [&](const auto& kept) {
+        if (std::any_of(state.poses.begin(), state.poses.end(), [&](const auto& p) { return p.first == kept.first; })) {
+            return false;
+        }
+        if (inst.player && !inst.path.empty()) {
+            inst.player->set_pose_parameter(kept.first, 0.0f);
+        }
+        return true;
+    });
     // The simulation's flex controllers: applied with the next blink
     // check (update_blink).
     if (state.flexes != inst.flexes) {

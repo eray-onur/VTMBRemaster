@@ -123,11 +123,21 @@ Collision::Collision(const formats::BspFile& bsp) : bsp_(bsp), brush_stamp_(bsp.
         const formats::BspPlane p = plane_of(n.plane);
         nodes_.push_back({p.normal, p.dist, n.children});
     }
+    constexpr std::int32_t kShadowBrush = 0x100;
     brush_boxes_.resize(bsp.brushes.size());
     for (std::size_t i = 0; i < bsp.brushes.size(); ++i) {
         const formats::BspBrush& b = bsp.brushes[i];
         BrushBox& box = brush_boxes_[i];
         box.contents = b.contents;
+        // A brush of tools/tools_shadow (944 in 57 maps: it only casts a
+        // shadow) has water's bit, 0x20, beside one of its own, 0x100, which
+        // no water brush has. It is no water: a detail brush, it is in no
+        // leaf's contents, and those are what the original asks (waterlevel
+        // by GetPointContents). Walked through, it splashed as a puddle
+        // (the edges of hw_chinese_1's fallen gallery: the owner's report).
+        if (b.contents & kShadowBrush) {
+            box.contents &= ~contents::Water;
+        }
         box.first_side = static_cast<std::uint32_t>(std::max(b.first_side, 0));
         box.num_sides = static_cast<std::uint32_t>(std::max(b.num_sides, 0));
         box.broken = b.num_sides > 0 && (b.first_side < 0 || static_cast<std::size_t>(b.first_side) +

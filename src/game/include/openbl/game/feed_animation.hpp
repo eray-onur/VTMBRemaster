@@ -32,9 +32,11 @@
 
 #include "openbl/game/camera.hpp"
 #include "openbl/game/npc_actions.hpp"
+#include "openbl/game/player_view.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/world.hpp"
 
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -67,6 +69,24 @@ CameraView death_view(const formats::Vec3& eye, float start_yaw, float t);
 // offset from the eyes eased in its angles (the yaw the short way) and its
 // length, the view's angles likewise. f 0: `from`, 1: `to`.
 CameraView blend_views(const formats::Vec3& eye, const CameraView& from, const CameraView& to, float f);
+
+// *OpenBL's* (the owner's wish): what keeps those cameras out of the walls,
+// where the original's go through them. The camera stays on the line from the
+// eyes to where it would be, no further out than there is room for its box.
+// A wall it is coming to has it draw in ahead, and once past it goes out
+// again, both at kSpeed at most, so the picture does not jump.
+class CircleRoom {
+public:
+    // `view` held in; `later(s)`: where it would be `s` seconds on.
+    CameraView hold(const formats::Vec3& eye, CameraView view, const std::function<formats::Vec3(float)>& later,
+                    float seconds, const CameraTrace& trace);
+    void reset() { room_.reset(); }
+    static constexpr float kSpeed = 160.0f; // Units a second.
+    static constexpr float kAhead = 0.6f;   // How far ahead it looks, in seconds.
+
+private:
+    std::optional<float> room_; // How far out it may be.
+};
 
 class FeedAnimation {
 public:

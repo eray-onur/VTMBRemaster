@@ -90,7 +90,7 @@ Knockbacks and the weighting tables Heavy and Light (NPCs set alight: [Catching 
 
 ## Death
 
-The player's body falls limp as it dies (the player models' `ACT_DIERAGDOLL` is a ragdoll's pose: OpenBL's ragdoll, as for NPCs, from the body's last pose and speed), and `client.dll`'s camera (`0x100fe7f0`, the player's flag 0x400) circles it as the feeding camera does ([feeding.md](feeding.md#the-embrace)): the same angles, yaw turning 50 degrees a second and the view tipping down to 60, but drawn back from the eyes by `camdead_forward_base` (−50) × t ^ `camdead_forward_pow` (1), 50 units a second, through walls as that one does (`game::death_view`), eased in as the views are. The death sign then shows ([UI.md](../UI.md)). A game loaded stands the body up again.
+The player's body falls limp as it dies (the player models' `ACT_DIERAGDOLL` is a ragdoll's pose: OpenBL's ragdoll, as for NPCs, from the body's last pose and speed), and `client.dll`'s camera (`0x100fe7f0`, the player's flag 0x400) circles it as the feeding camera does ([feeding.md](feeding.md#the-embrace)): the same angles, yaw turning 50 degrees a second and the view tipping down to 60, but drawn back from the eyes by `camdead_forward_base` (−50) × t ^ `camdead_forward_pow` (1), 50 units a second (`game::death_view`; the original's goes through walls, OpenBL's stops at them as the [feeding camera](feeding.md#the-feeding-camera-and-walls) does), eased in as the views are. The death sign then shows ([UI.md](../UI.md)). A game loaded stands the body up again.
 
 ### The damage fade
 
