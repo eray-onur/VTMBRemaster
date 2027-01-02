@@ -28,8 +28,9 @@ BlowWeight landed_weight(float heavy, bool throws, bool killed, bool harmless);
 BlowWeight blocked_weight();
 // One the player blocks: just in time, the most there is.
 BlowWeight guard_weight(bool timed);
-// One the player takes, by the share of their full health it costs.
-BlowWeight taken_weight(float share);
+// One the player takes, by the share of their full health it costs and the
+// attacker's Potence.
+BlowWeight taken_weight(float share, int potence = 0);
 
 constexpr float kMostHold = 0.12f, kMostJolt = 2.0f;
 

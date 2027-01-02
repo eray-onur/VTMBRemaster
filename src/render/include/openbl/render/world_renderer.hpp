@@ -296,9 +296,10 @@ public:
     // after the infodecals. (The BSP given to the constructor must outlive this.)
     // `combat`: a combat decal (the original's decal flag 4: bullet holes,
     // blood splatters), which the options' Combat Effects turn off.
+    // `scale`: times the material's size (OpenBL's marks of Potence).
     bool add_decal(const std::string& material, const formats::Vec3& origin, float reach = 4.0f,
                    const std::optional<formats::Vec3>& facing = std::nullopt, std::int32_t entity = -1,
-                   bool combat = false);
+                   bool combat = false, float scale = 1.0f);
     std::size_t decal_count() const;
     // OpenBL's lasting blood (docs/RENDERING.md#lasting-blood): a pool of
     // `material` (blood_pool_material) on the floor at `origin`, a square
@@ -342,6 +343,11 @@ public:
     bool glass_item(std::uint32_t index) const;
     // Whether the surface (a trace's texinfo) is a pane of glass (RenderMaterial::glass).
     bool glass_surface(std::int32_t texinfo) const;
+    // Whether it is one that is seen through in part or whole: glass, a
+    // fence's or a grate's cut-outs, water.
+    bool see_through_surface(std::int32_t texinfo) const;
+    // The material of a face by its texinfo; null for none.
+    const RenderMaterial* surface_material(std::int32_t texinfo) const;
     // A point on a brush entity, where the map places it (GlassHit::at).
     formats::Vec3 map_point(std::int32_t entity, const formats::Vec3& at) const;
 

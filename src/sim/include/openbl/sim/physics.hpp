@@ -349,6 +349,9 @@ public:
     void note_ran_into(const World& world, EntityId id, EntityId by);
     // A melee blow of `strength` along `dir` sends it forward.
     void shove_by_blow(const World& world, EntityId id, EntityId by, const formats::Vec3& dir, int strength);
+    // A dead body thrown into it at `speed`: knocked along, as fast as a
+    // blow's would have it at most; it hurts nobody by it and is nobody's doing.
+    void knock_by_body(EntityId id, const formats::Vec3& dir, float speed);
     struct Hit {
         EntityId prop = 0, victim = 0, by = 0;
         float mass = 0, speed = 0; // Units a second, as it came.

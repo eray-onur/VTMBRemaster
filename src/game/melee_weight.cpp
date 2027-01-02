@@ -32,8 +32,9 @@ BlowWeight guard_weight(bool timed) {
     return timed ? BlowWeight{kMostHold, 1.2f} : BlowWeight{0.04f, 0.4f};
 }
 
-BlowWeight taken_weight(float share) {
-    const float hard = std::clamp(share * 4.0f, 0.0f, 1.0f); // A quarter of it is a hard blow.
+BlowWeight taken_weight(float share, int potence) {
+    // A quarter of it is a hard blow, as is any with Potence 5.
+    const float hard = std::clamp(share * 4.0f + 0.2f * static_cast<float>(std::max(potence, 0)), 0.0f, 1.0f);
     return {0.03f + 0.04f * hard, 0.5f + 1.2f * hard};
 }
 

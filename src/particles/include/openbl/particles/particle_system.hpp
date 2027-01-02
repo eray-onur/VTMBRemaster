@@ -192,6 +192,12 @@ struct SystemPlacement {
     // scales, applied by the spawn callbacks, client.dll 0x100b1a4f).
     float mask_scale = 1.0f;
     float size_scale = 1.0f;
+    // OpenBL's: the size of the root itself, for a particle with a picture
+    // placed on its own (Potence's cracks on a wall).
+    float root_size = 1.0f;
+    // OpenBL's: drawn where they are, their Depth_offset left out, which
+    // shows what is close behind a fighter through them.
+    bool at_depth = false;
     // env_particle attached to the player ("attach_type" 11) with "bounds":
     // the root follows the viewer, and its precipitation children start at
     // random points under open sky up to this far from it horizontally and

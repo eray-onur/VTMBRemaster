@@ -1768,6 +1768,26 @@ void PhysicsProps::shove_by_blow(const World& world, EntityId id, EntityId by, c
     hurl(world, id, by, true);
 }
 
+void PhysicsProps::knock_by_body(EntityId id, const formats::Vec3& dir, float speed) {
+    const auto it = bodies_.find(id);
+    const float flat = std::hypot(dir[0], dir[1]);
+    if (!kLooseThings || it == bodies_.end() || flat < 1e-3f || (carry_ && carry_->body == id)) {
+        return;
+    }
+    Body& b = it->second;
+    if (b.frozen || b.held || b.debris || b.mass > kShovedHeaviest || held_by_constraint(id)) {
+        return;
+    }
+    const Vec3 way{dir[0] / flat, dir[1] / flat, 0};
+    const float want = std::min(speed, blow_shove_speed(b.mass, 5)), have = dot(b.v, way);
+    if (have >= want) {
+        return;
+    }
+    wake(id);
+    b.v = vadd(b.v, scale(way, want - have));
+    b.v[2] = std::max(b.v[2], want * 0.25f);
+}
+
 PhysicsProps::Shield PhysicsProps::shield(const World& world) const {
     if (!kLooseThings || !in_fight_ || !carry_) {
         return Shield::None;

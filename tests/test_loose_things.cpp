@@ -438,6 +438,32 @@ TEST_CASE("Loose things integration: a melee blow sends a crate forward, but not
     CHECK(s.body().v[0] == 0.0f);
 }
 
+TEST_CASE("Loose things integration: a body thrown into a crate knocks it along, and nobody is hurt by it") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    for (const int mass : {5, 30, 120}) {
+        CAPTURE(mass);
+        Scene s(*dir, mass);
+        s.put(60.0f, 24.0f);
+        for (int i = 0; i < 90; ++i) {
+            s.step();
+        }
+        const formats::Vec3 was{s.body().x[0], s.body().x[1], s.body().x[2]};
+        s.physics().knock_by_body(s.crate, s.way, 400.0f);
+        bool hurt = false;
+        for (int i = 0; i < 90; ++i) {
+            s.step(true);
+            hurt = hurt || !s.physics().take_hits().empty();
+        }
+        const float went = (s.body().x[0] - was[0]) * s.way[0] + (s.body().x[1] - was[1]) * s.way[1];
+        MESSAGE(mass << " kg went " << went << " units");
+        CHECK((went > 20.0f) == (mass != 120)); // Too heavy to go.
+        CHECK_FALSE(hurt);
+    }
+}
+
 TEST_CASE("Loose things integration: how loud one lands is by how hard") {
     const auto dir = test::game_dir();
     if (!dir) {

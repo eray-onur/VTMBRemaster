@@ -216,6 +216,11 @@ void ParticleSystem::set_placement(const SystemPlacement& placement, const Parti
     if (placement.axes) {
         axes_ = *placement.axes;
     }
+    for (Particle& p : particles_) {
+        if (p.parent_id == 0) {
+            p.size_scale = placement.root_size;
+        }
+    }
 }
 
 void ParticleSystem::stop_emitting() {
@@ -674,7 +679,7 @@ void ParticleSystem::collect(std::vector<ParticleQuad>& out) const {
                 q.refract = refract;
             }
         }
-        q.depth_offset = p.def->depth_offset;
+        q.depth_offset = placement_.at_depth ? 0.0f : p.def->depth_offset;
         q.id = static_cast<std::uint32_t>(p.id);
         out.push_back(q);
     }

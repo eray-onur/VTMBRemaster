@@ -1655,14 +1655,25 @@ bool WorldRenderer::glass_item(std::uint32_t index) const {
     return pane(batch) || (batch.entity_index >= 0 && broken_glass(batch.entity_index));
 }
 
-bool WorldRenderer::glass_surface(std::int32_t texinfo) const {
+const RenderMaterial* WorldRenderer::surface_material(std::int32_t texinfo) const {
     const BspFile* bsp = dynamic_ ? dynamic_->bsp : nullptr;
     if (!bsp || !materials_ || texinfo < 0 || static_cast<std::size_t>(texinfo) >= bsp->texinfos.size()) {
-        return false;
+        return nullptr;
     }
     const std::int32_t texdata = bsp->texinfos[static_cast<std::size_t>(texinfo)].texdata;
-    return texdata >= 0 && static_cast<std::size_t>(texdata) < bsp->texdatas.size() &&
-           materials_->material(bsp->texdatas[static_cast<std::size_t>(texdata)].material).glass;
+    return texdata >= 0 && static_cast<std::size_t>(texdata) < bsp->texdatas.size()
+               ? &materials_->material(bsp->texdatas[static_cast<std::size_t>(texdata)].material)
+               : nullptr;
+}
+
+bool WorldRenderer::glass_surface(std::int32_t texinfo) const {
+    const RenderMaterial* m = surface_material(texinfo);
+    return m && m->glass;
+}
+
+bool WorldRenderer::see_through_surface(std::int32_t texinfo) const {
+    const RenderMaterial* m = surface_material(texinfo);
+    return m && (m->glass || m->alpha_test || m->translucent || m->water);
 }
 
 formats::Vec3 WorldRenderer::map_point(std::int32_t entity, const formats::Vec3& at) const {
@@ -1918,7 +1929,8 @@ constexpr std::uint64_t kRetireAfter = 64;      // Opaque draws (several a frame
 } // namespace
 
 bool WorldRenderer::add_decal(const std::string& material, const formats::Vec3& origin, float reach,
-                              const std::optional<formats::Vec3>& facing, std::int32_t entity, bool combat) {
+                              const std::optional<formats::Vec3>& facing, std::int32_t entity, bool combat,
+                              float scale) {
     DynamicDecals& d = *dynamic_;
     if (!d.bsp || !materials_ || !d.light) {
         return false;
@@ -1949,8 +1961,8 @@ bool WorldRenderer::add_decal(const std::string& material, const formats::Vec3& 
         }
     }
     const auto& size = mat.base->desc();
-    const auto pieces = formats::project_decal(bsp, at, static_cast<float>(size.width) * mat.decal_scale,
-                                               static_cast<float>(size.height) * mat.decal_scale, reach,
+    const auto pieces = formats::project_decal(bsp, at, static_cast<float>(size.width) * mat.decal_scale * scale,
+                                               static_cast<float>(size.height) * mat.decal_scale * scale, reach,
                                                towards ? &*towards : nullptr, moving ? entity : -1);
     DynamicDecals::Decal decal;
     decal.material = &mat;

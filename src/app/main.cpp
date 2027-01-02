@@ -62,6 +62,7 @@
 #include "openbl/game/npc_bodies.hpp"
 #include "openbl/game/melee_aim.hpp"
 #include "openbl/game/melee_weight.hpp"
+#include "openbl/game/potence_feel.hpp"
 #include "openbl/game/wall_cover.hpp"
 #include "openbl/game/weapon_stances.hpp"
 #include "openbl/game/npc_owner.hpp"
@@ -2048,6 +2049,8 @@ public:
         dying_.clear();
         burnings_waiting_.clear();
         ragdolls_.clear();
+        hurled_.clear();
+        wall_marks_.clear();
         blood_pools_.clear(); // The map's world, and its decals, made anew.
         bleeders_.clear();
         for (const std::uint64_t key : blood_marks_.clear()) {
@@ -3672,6 +3675,15 @@ public:
                     }
                     const float nh = std::hypot(tr.normal[0], tr.normal[1]);
                     const bool facing = nh > 0.0f && -(std::cos(y) * tr.normal[0] + std::sin(y) * tr.normal[1]) / nh >= 0.7071f;
+                    if (const int level = potence_of(player.character());
+                        game::kPotenceFeel && level > 0 && potence_mark_attack_ != fighter_.count()) { // OpenBL's, once a swing.
+                        potence_mark_attack_ = fighter_.count();
+                        if (wielded_.find("fists") != std::string::npos || wielded_.find("claws") != std::string::npos) {
+                            hand_mark_.start(tr.end, tr.normal); // Where the hand comes to it.
+                        } else {
+                            potence_mark(tr, level, melee_weapon_.damage.bits);
+                        }
+                    }
                     if (facing && std::hypot(tr.end[0] - feet[0], tr.end[1] - feet[1]) <= 20.0f) {
                         if (const game::MeleeAttack* r = melee_moves_.recoil(fighter_.current()->blocked)) {
                             std::cout << "swing bounces off the wall\n";
@@ -3684,7 +3696,9 @@ public:
                     // at +0xaa0), norm; no decal (docs/scripting/damage.md#impact-effects).
                     if (wall_impact_attack_ != fighter_.count()) {
                         wall_impact_attack_ = fighter_.count();
-                        show_impact(surface_hit(tr), wielded_, sim::ImpactOutcome::Norm);
+                        if (!hand_mark_.waiting()) { // (A bare hand's with Potence, where the hand comes to it.)
+                            show_impact(surface_hit(tr), wielded_, sim::ImpactOutcome::Norm);
+                        }
                         crack_glass_by_blow(tr, true); // OpenBL's.
                     }
                 }
@@ -3693,6 +3707,7 @@ public:
                 break;
             }
         }
+        update_hand_mark(player, dt);
         // Console commands the scripts ran (`ccmd`), for the game to take.
         take_script_console();
         // Celerity in force: a supernatural act of its level less one, half a
@@ -8261,7 +8276,8 @@ private:
     // bone struck, elsewhere where it struck; and the surface's impact
     // sound for the item's group and `kind`. *OpenBL's:* no tint by the
     // light there.
-    void show_impact(const ImpactHit& hit, std::string_view item, sim::ImpactOutcome kind) {
+    // `at_depth`: drawn no nearer than it is (SystemPlacement::at_depth).
+    void show_impact(const ImpactHit& hit, std::string_view item, sim::ImpactOutcome kind, bool at_depth = false) {
         const sim::Character* victim = hit.victim != sim::kNoEntity ? simulation_->character(hit.victim) : nullptr;
         if (hit.surface) {
             sim::play_impact_sound(*simulation_, *hit.surface, sim::impact_group(*simulation_, item), kind, sim::kNoEntity,
@@ -8291,6 +8307,11 @@ private:
         const auto index = particles_->add(effect, {hit.point[0], hit.point[1], hit.point[2]}, {pitch, yaw, 0.0f});
         if (!index) {
             return;
+        }
+        if (at_depth) {
+            particles::SystemPlacement placement;
+            placement.at_depth = true;
+            particles_->place(*index, {hit.point[0], hit.point[1], hit.point[2]}, placement);
         }
         const float until = simulation_clock_.value_or(0.0f) + 3.0f;
         if (hit.body != -1 && !hit.bone.empty() && characters_) {
@@ -8491,6 +8512,186 @@ private:
         show_impact(hit, wielded_, took ? sim::ImpactOutcome::Crit : sim::ImpactOutcome::Soak);
     }
     std::uint32_t wall_impact_attack_ = 0; // The attack whose swing has struck a wall's impact.
+    // OpenBL's: Potence seen and felt (docs/scripting/disciplines.md#potence-felt).
+    std::uint32_t potence_mark_attack_ = 0; // The attack whose swing has left its mark.
+    game::WallMarks wall_marks_;
+    game::HandMark hand_mark_;
+    std::minstd_rand potence_rng_{91}; // Its own: the game's dice are not to change by it.
+    // Bodies thrown by a killing blow with Potence behind it, while they fly.
+    struct Hurled {
+        float until = 0;
+        std::optional<formats::Vec3> last; // Where its middle was.
+    };
+    std::map<sim::EntityId, Hurled> hurled_;
+    // The level in force; 0 for none, and for the looks with Original Look on.
+    int potence_of(const sim::Character* c) const {
+        return c && !(options_ && options_->original_look) ? sim::potence_points(*c) : 0;
+    }
+    void update_hand_mark(const sim::Player& player, float dt) {
+        const int level = potence_of(player.character());
+        if (!hand_mark_.waiting() || level <= 0 || !characters_) {
+            hand_mark_.stop();
+            return;
+        }
+        std::vector<formats::Vec3> hands;
+        for (const char* bone : {"Bip01 L Hand", "Bip01 R Hand"}) {
+            if (const auto at = characters_->bone_position(render::CharacterRenderer::kPlayerBody, bone)) {
+                hands.push_back({(*at)[0], (*at)[1], (*at)[2]});
+            }
+        }
+        const auto at = hand_mark_.update(dt, hands);
+        if (!at) {
+            if (!hand_mark_.waiting()) {
+                std::cout << "potence " << level << ": no mark, the hand came within " << hand_mark_.nearest() << "\n";
+            }
+            return;
+        }
+        // On the wall as it is there: past its end, or where it steps back, none.
+        const formats::Vec3& n = hand_mark_.normal();
+        const sim::Trace t = simulation_->trace(
+            {(*at)[0] + n[0] * 12.0f, (*at)[1] + n[1] * 12.0f, (*at)[2] + n[2] * 12.0f},
+            {(*at)[0] - n[0] * 6.0f, (*at)[1] - n[1] * 6.0f, (*at)[2] - n[2] * 6.0f}, {0, 0, 0}, {0, 0, 0},
+            sim::contents::Solid | sim::contents::Window | sim::contents::Grate | sim::contents::Moveable, player.id());
+        if (!t.start_solid && t.fraction < 1.0f && std::abs(t.normal[2]) < 0.3f) {
+            show_impact(surface_hit(t), wielded_, sim::ImpactOutcome::Norm, true); // Any blow's.
+            potence_mark(t, level, 0);
+        }
+    }
+    // What a blow with Potence behind it leaves where it met a hard surface
+    // (`t`): the game's own dent, larger with the level, its dust, and on
+    // stone the sledgehammer's cracks for a moment.
+    // (`bits`: the weapon's damage; none for a bare hand.)
+    void potence_mark(const sim::Trace& t, int level, int bits) {
+        // (A map's fixed models do not say what they are made of: a steel
+        // container would count as concrete. They show any blow's impact.)
+        if (!game::kPotenceFeel || level <= 0 || !combat_effects_ || !world_ || t.fraction >= 1.0f || t.texinfo < 0) {
+            return;
+        }
+        const ImpactHit hit = surface_hit(t);
+        const game::WallMark kind = game::wall_mark(hit.material, hit.surface ? std::string_view(hit.surface->name) : std::string_view());
+        if (kind == game::WallMark::None || world_->see_through_surface(t.texinfo)) { // (A chain fence counts as concrete.)
+            return;
+        }
+        const float size = game::wall_mark_size(level, (bits & sim::damage_bits::Slash) != 0);
+        std::string left = "no room for one more";
+        if (wall_marks_.add(t.end, size)) {
+            const std::string decal =
+                game::wall_mark_decal(kind, std::uniform_int_distribution<int>(1, game::kWallMarkVariants)(potence_rng_));
+            const sim::Entity* e = t.entity > 0 ? simulation_->entity(static_cast<sim::EntityId>(t.entity)) : nullptr;
+            const bool brush = e && e->value("model").starts_with("*");
+            left = decal;
+            if (!world_->add_decal(decal, t.end, 4.0f, t.normal, brush ? t.entity : -1, true, size / game::kWallMarkDecalSize)) {
+                left += " (no face for it)";
+            }
+        }
+        std::cout << "potence " << level << ": mark " << size << " across at " << t.end[0] << " " << t.end[1] << " "
+                  << t.end[2] << ", " << left << "\n";
+        {
+            sim::Sound s;
+            s.path = simulation_->pick_sound(
+                [&] {
+                    const std::string at = std::string("surfaces/") +
+                                           (kind == game::WallMark::Wood ? "wood" : kind == game::WallMark::Metal ? "metal" : "concrete") +
+                                           "/impact";
+                    return std::vector<std::string>{at + "1.wav", at + "2.wav", at + "3.wav"};
+                }());
+            s.origin = t.end;
+            s.soundlevel = 80;
+            s.pitch = game::potence_pitch(level);
+            simulation_->start_sound(std::move(s));
+        }
+        if (!particles_) {
+            return;
+        }
+        // A unit off it, x along its normal as an impact's are.
+        const formats::Vec3& n = t.normal;
+        const float pitch = -std::asin(std::clamp(n[2], -1.0f, 1.0f)) * 57.29577951308232f;
+        const float yaw = std::atan2(n[1], n[0]) * 57.29577951308232f;
+        const glm::vec3 up(n[0], n[1], n[2]);
+        const glm::vec3 forward = glm::normalize(glm::cross(std::abs(up.y) < 0.9f ? glm::vec3(0, 1, 0) : glm::vec3(1, 0, 0), up));
+        const glm::vec3 side = glm::cross(up, forward);
+        const float now = simulation_clock_.value_or(0.0f);
+        const char* puff = kind == game::WallMark::Stone  ? "Impact_Concrete_Emitter"
+                           : kind == game::WallMark::Wood ? "Impact_Wood_Emitter"
+                                                          : "";
+        std::uniform_real_distribution<float> about(-0.35f * size, 0.35f * size);
+        for (int i = 0; *puff && i < game::wall_dust(level); ++i) {
+            const float a = i == 0 ? 0.0f : about(potence_rng_), b = i == 0 ? 0.0f : about(potence_rng_);
+            const std::array<float, 3> at{t.end[0] + up.x + forward.x * a + side.x * b, t.end[1] + up.y + forward.y * a + side.y * b,
+                                          t.end[2] + up.z + forward.z * a + side.z * b};
+            if (const auto index = particles_->add(puff, at, {pitch, yaw, 0.0f})) {
+                particles::SystemPlacement dim;
+                dim.at_depth = true;
+                dim.color_scale = 0.6f; // (It is not lit: a dark alley's wall would glow.)
+                particles_->place(*index, at, dim);
+                timed_effects_.push_back(
+                    CharacterEffect{*index, 0, {}, false, CharacterEffect::Screen::No, {0, 0, 0}, now + 3.0f});
+                timed_effects_.back().fixed = at;
+            }
+        }
+        if (kind != game::WallMark::Stone) {
+            return;
+        }
+        const std::array<float, 3> on{t.end[0] + up.x, t.end[1] + up.y, t.end[2] + up.z};
+        if (const auto index = particles_->add("sledgehammer_pound_fx2", on)) {
+            particles::SystemPlacement lying;
+            lying.axes = {{{forward.x, forward.y, forward.z}, {side.x, side.y, side.z}, {up.x, up.y, up.z}}};
+            lying.root_size = game::wall_crack_scale(level);
+            particles_->place(*index, on, lying);
+            timed_effects_.push_back(CharacterEffect{*index, 0, {}, false, CharacterEffect::Screen::No, {0, 0, 0}, now + 10.0f});
+            timed_effects_.back().fixed = on;
+        }
+    }
+    // `id` killed by a blow of `level`: what it is flung into goes with it.
+    void note_hurled(sim::EntityId id, int level) {
+        if (game::kPotenceFeel && level > 0) {
+            hurled_[id] = {fight_clock_ + 3.0f, std::nullopt};
+        }
+    }
+    void update_hurled(float dt) {
+        for (auto it = hurled_.begin(); it != hurled_.end();) {
+            const auto r = ragdolls_.find(it->first);
+            if (fight_clock_ > it->second.until || (r != ragdolls_.end() && r->second.asleep())) {
+                it = hurled_.erase(it);
+                continue;
+            }
+            if (r == ragdolls_.end() || dt <= 0.0f) {
+                ++it;
+                continue;
+            }
+            const formats::Vec3 at = r->second.centre();
+            if (const auto& last = it->second.last) {
+                const formats::Vec3 way{at[0] - (*last)[0], at[1] - (*last)[1], 0.0f};
+                const float speed = std::hypot(way[0], way[1]) / dt;
+                constexpr float kReach = 28.0f; // A body's, about its middle.
+                for (std::size_t i = 0; speed > 150.0f && i < simulation_->entity_count(); ++i) {
+                    const auto id = static_cast<sim::EntityId>(i);
+                    const sim::PhysicsProps::Body* b = simulation_->physics().body(id);
+                    const sim::Entity* e = b ? simulation_->entity(id) : nullptr;
+                    if (!e || e->hidden() || e->removed() || b->points.empty()) {
+                        continue;
+                    }
+                    formats::Vec3 lo{1e30f, 1e30f, 1e30f}, hi{-1e30f, -1e30f, -1e30f};
+                    for (std::size_t c = 0; c < b->points.size(); ++c) {
+                        const formats::Vec3 v = sim::PhysicsProps::corner(*b, c);
+                        for (std::size_t k = 0; k < 3; ++k) {
+                            lo[k] = std::min(lo[k], v[k]);
+                            hi[k] = std::max(hi[k], v[k]);
+                        }
+                    }
+                    bool meets = true;
+                    for (std::size_t k = 0; k < 3; ++k) {
+                        meets = meets && at[k] > lo[k] - kReach && at[k] < hi[k] + kReach;
+                    }
+                    if (meets) {
+                        simulation_->physics().knock_by_body(id, way, speed);
+                    }
+                }
+            }
+            it->second.last = at;
+            ++it;
+        }
+    }
     // OpenBL's (docs/scripting/melee.md#a-throw-is-won): whether a blow made
     // to throw, struck with `item`, throws whom it lands on, by the chance
     // sim::throw_chance gives it; never one thrown a moment ago
@@ -8724,8 +8925,10 @@ private:
         }
         {
             const auto item = me->rules().item_defs.find(wielded_);
-            const float heavy = game::weapon_heaviness(
-                melee_weapon_.base_lethality, item != me->rules().item_defs.end() ? item->second.knockback_chance : 0.0f);
+            const float heavy = game::potence_heaviness(
+                game::weapon_heaviness(melee_weapon_.base_lethality,
+                                       item != me->rules().item_defs.end() ? item->second.knockback_chance : 0.0f),
+                potence_of(me));
             feel_blow(player, strike,
                       game::landed_weight(heavy, reactions && game::blow_throws(*reactions), killed, points <= 0.0f),
                       played.empty() || killed ? sim::kNoEntity : id);
@@ -8747,10 +8950,11 @@ private:
             const float d = std::max(std::hypot(dx, dy), 1.0f);
             dx /= d;
             dy /= d;
-            const bool flying = played.find("flying") != std::string::npos;
-            const float t = raw_attack * 0.1f;
-            const float out = flying ? 220.0f + 180.0f * t : 120.0f, up = flying ? 200.0f + 110.0f * t : 40.0f;
+            // (Farther with Potence, but for those nothing throws: OpenBL's.)
+            const int level = victim->knockbacks ? potence_of(me) : 0;
+            const auto [out, up] = game::killing_launch(raw_attack, played.find("flying") != std::string::npos, level);
             dying_[id] = {dx * out, dy * out, up};
+            note_hurled(id, level);
         }
         std::cout << ", " << static_cast<int>(points) << " damage, " << sim::hit_points(*victim) << " of "
                   << victim->current("Max_Health") << " left" << (killed ? ": dead" : "")
@@ -9141,6 +9345,7 @@ private:
         if (!stepped.empty()) {
             simulation_->end_trace_focus();
         }
+        update_hurled(dt);
         for (const sim::EntityId id : stepped) {
             const game::Ragdoll& ragdoll = ragdolls_.at(id);
             characters_->set_ragdoll(drawn(id), ragdoll.pose());
@@ -12510,8 +12715,14 @@ private:
                                    now + 10.0f)) {
             timed_effects_.push_back(std::move(*fx));
         }
-        simulation_->play_sound(id, hit == 4 ? "disciplines/potence/melee_hit_deathblow.wav"
-                                             : "disciplines/potence/melee_hit.wav");
+        {
+            sim::Sound s;
+            s.path = hit == 4 ? "disciplines/potence/melee_hit_deathblow.wav" : "disciplines/potence/melee_hit.wav";
+            s.source = id;
+            s.soundlevel = 75;
+            s.pitch = game::potence_pitch(potence_of(player.character())); // OpenBL's: deeper with the level.
+            simulation_->start_sound(std::move(s));
+        }
         // te->DynamicLight: 200, 200, 255, radius 500, half a second, losing
         // 100 a second; none without Combat Effects (client.dll 0x10036142).
         if (combat_effects_) {
@@ -17644,10 +17855,10 @@ private:
             const float d = std::max(std::hypot(dx, dy), 1.0f);
             dx /= d;
             dy /= d;
-            const bool flying = played.find("flying") != std::string::npos;
-            const float t = raw_attack * 0.1f;
-            const float out = flying ? 220.0f + 180.0f * t : 120.0f, up = flying ? 200.0f + 110.0f * t : 40.0f;
+            const int level = blow.attack && victim->knockbacks ? potence_of(attacker) : 0; // (As the player's.)
+            const auto [out, up] = game::killing_launch(raw_attack, played.find("flying") != std::string::npos, level);
             dying_[blow.victim] = {dx * out, dy * out, up};
+            note_hurled(blow.victim, level);
         }
         std::cout << ", " << static_cast<int>(points) << " damage, " << sim::hit_points(*victim) << " of "
                   << victim->current("Max_Health") << " left" << (killed ? ": dead" : "")
@@ -18177,7 +18388,8 @@ private:
         }
         if (taken > 0) {
             feel_struck(player, from,
-                        game::taken_weight(static_cast<float>(taken) / static_cast<float>(std::max(me->current("Max_Health"), 1))));
+                        game::taken_weight(static_cast<float>(taken) / static_cast<float>(std::max(me->current("Max_Health"), 1)),
+                                           potence_of(attacker)));
         }
         show_impact(blow_hit, blow_item, taken > 0 ? sim::ImpactOutcome::Crit : sim::ImpactOutcome::Soak);
         if (points >= 1.0f) {

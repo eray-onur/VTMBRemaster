@@ -212,7 +212,7 @@ OpenBL: `NpcActions::fly`, `take_bowled`, `bowl`; the program's `bowl_over`, whi
 | Blocked by the player [on time](#a-guard-worth-raising) | 0.12 s, the attacker too | 1.2 |
 | One the player takes | 0.03 to 0.07 s, by the share of their health it costs | 0.5 to 1.7 |
 
-No blow holds longer than 0.12 s. How heavy a weapon is comes from its item file, by `BaseLethality` or `knockback_chance`, whichever says more (tire iron 0.1, fists 0.3, katana 0.56, sledgehammer 0.9 of 1). A swing through several people is felt once, as the heaviest of its blows. The jolt is over in about a fifth of a second. It moves the picture alone, not where the player looks or aims, and only in third person, where hand-to-hand fighting is seen.
+No blow holds longer than 0.12 s. How heavy a weapon is comes from its item file, by `BaseLethality` or `knockback_chance`, whichever says more (tire iron 0.1, fists 0.3, katana 0.56, sledgehammer 0.9 of 1), and 0.2 more for each level of [Potence](disciplines.md#potence-felt). A swing through several people is felt once, as the heaviest of its blows. The jolt is over in about a fifth of a second. It moves the picture alone, not where the player looks or aims, and only in third person, where hand-to-hand fighting is seen.
 
 - One who is struck and plays no reaction (a boss who stands the blow, a zombie, the dead going limp) is not held; the player's swing is.
 - An NPC whose blow lands on the player is not held, only the player's reaction to it.
