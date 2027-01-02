@@ -482,9 +482,17 @@ void Bach::throw_grenade(sim::World& world, sim::BachState& s, std::string_view 
         return;
     }
     const float yaw = angles[1] / kDegrees, pitch = angles[0] / kDegrees;
+    // The points for zones 5, 6 and 9 are over the top of the cliff, 20 units
+    // up and some 60 short of its edge along the throw, which is meant to
+    // take the grenade over it. OpenBL's (how the original's solver slides
+    // and rolls it there was not read): tossed up too, it clears the edge in
+    // the air. It lay where it came down, and went off up there, where its
+    // blast reaches nobody.
+    const bool ledge =
+        world.trace(at, {at[0], at[1], at[2] - kGrenadeLedge}, {-2, -2, -2}, {2, 2, 2}, sim::contents::Solid, g).fraction < 1.0f;
     world.physics().set_velocity(g,
                                  {std::cos(pitch) * std::cos(yaw) * speed, std::cos(pitch) * std::sin(yaw) * speed,
-                                  -std::sin(pitch) * speed},
+                                  -std::sin(pitch) * speed + (ledge ? kGrenadeToss : 0.0f)},
                                  {0, 0, 0});
     grenades_.push_back({g, fuse});
     s.camper = false;
@@ -531,9 +539,11 @@ void Bach::grenades(sim::World& world) {
         blast.attacker = id_; // (The original credits whoever its damage record names: inferred the world.)
         if (const auto dice = world.radius_damage(blast, false)) {
             blows_.push_back({id_, nullptr, nullptr, sim::DiceDamage{blast.kind, *dice, blast.bits}});
+            blows_.back().blast_at = at;
         }
         world.remove(it->id);
-        say("'s grenade goes off");
+        say("'s grenade goes off at " + std::to_string(std::lround(at[0])) + " " + std::to_string(std::lround(at[1])) + " " +
+            std::to_string(std::lround(at[2])));
         it = grenades_.erase(it);
     }
 }

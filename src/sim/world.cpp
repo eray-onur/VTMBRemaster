@@ -2013,6 +2013,12 @@ bool World::hurt_npc(EntityId id, float points, int bits, EntityId attacker, con
         ignitions_.push_back({id, seconds});
         return false;
     }
+    // A blast throws them, whatever they soak of it: from where it went off.
+    if (const float thrown_by = from.blast_dice > 0 ? from.blast_dice : points;
+        (bits & damage_bits::Blast) && thrown_by > 0) {
+        const bool by = !from.at && attacker != kNoEntity && entity(attacker);
+        note_blast_throw({id, by ? std::optional(world_center(attacker)) : from.at, thrown_by});
+    }
     if (!finished && !from.certain) {
         points = change_damage(id, attacker, points, bits);
     }
@@ -4988,7 +4994,8 @@ std::optional<int> World::radius_damage(const Blast& blast, bool hurt_player) {
                 // position. Its TraceAttack makes them flinch.)
                 flinch(id, {at[0] - origin[0], at[1] - origin[1], at[2] - origin[2]}, blast.bits,
                        static_cast<float>(taken));
-                hurt_npc(id, static_cast<float>(taken), blast.bits, blast.attacker, {false, std::nullopt, origin});
+                hurt_npc(id, static_cast<float>(taken), blast.bits, blast.attacker,
+                         {false, std::nullopt, origin, false, static_cast<float>(*dice)});
             }
             continue;
         }

@@ -24,7 +24,9 @@ Weapons and falls make a `CVDmg_t`: a kind (0 bashing, 1 lethal, 2 aggravated), 
 
 1. **The attack:** the dice are rolled at difficulty 6; damage whose source is Strength adds `Automatic_Str_Successes`. If that gives no success and is not a botch, it counts as 1. A melee blow rolled ahead (flag 8) skips this: its hits are the blow's margin ([melee.md](melee.md#resolution)).
 2. **The soak:** the target's `Automatic_Soak_Successes` (Fortitude: +1 a level, `traiteffects000.txt`'s "Discipline (Fortitude)"). Unless the bits are aggravated, a roll of the target's soak feat is added, at `Damage_Info`'s `Soak_Difficulty_PC` (3) for the player or `_NPC` (7) for others (a melee blow brings the soak it rolled ahead). The soak is capped at the hits.
-3. **The damage:** hits less soak, never below 0, times the target's damage filter (its template's `DamageFilter` for the kind, `DamageFilterFlame` for burns), goes on as above with the same bits. A melee blow's and a shot's hits less soak are multiplied by the weapon's number as well, and taken as plain damage ([melee.md](melee.md#resolution), [a shot's](melee.md#a-shots-damage)).
+3. **The damage:** hits less soak, never below 0, goes on as above with the same bits. In OpenBL it is first multiplied by [the target's damage filter](#the-damage-filter). A melee blow's and a shot's hits less soak are multiplied by the weapon's number as well, and taken as plain damage ([melee.md](melee.md#resolution), [a shot's](melee.md#a-shots-damage)).
+
+<a id="the-damage-filter"></a>**The damage filter** is the target's template's `DamageFilter` for the kind, or `DamageFilterFlame` for burns. The callback works it out for every kind of dice damage, but only multiplies it into the damage object's multiplier (`+0x3c`). Two places read that: a shot's damage (`0x1026868e`) and a melee blow's (`0x10257e37`), both through `0x101c2a70`. So in the original a blast, a fall and a discipline's damage take no filter. *OpenBL's, and kept on purpose (the owner's word, 2027-01-02):* a blast, a fall and any other damage that rolls its dice take it as blows and shots do. So the 37 templates whose lethal filter is below 1 (0.90 for 22 of them) take that much less from an explosion. A discipline's damage takes none, [as in the original](disciplines.md#a-powers-damage). Until 2027-01-02 this page said the original filtered them all.
 
 **The soak feat** is chosen by number: from `Soak_vs_Bashing_Kindred` for vampires (or `Soak_vs_Bashing` for mortals), +1 for lethal, +3 for aggravated, and +1 more with `DMG_FALL`. That gives Bashing (Armor_Rating + Stamina + Soak_Pool), Lethal (Armor_Rating + Soak_Pool), Lethal Falling (Armor_Rating / 2 + Soak_Pool + Stamina) and Aggravated (Soak_Pool). A feat's value is the sum of its bases' current values, a base like `Armor_Rating / 2` divided.
 
@@ -160,7 +162,28 @@ So as the blend falls, the skin turns to charred embers in a speckled band. It t
 - **Freezing** (`DMG_FREEZE`, 16): `DMGFX_body_freeze_emitter` on the body, and for the player `DMGFX_hud_freeze_emitter` in the middle of the screen (attach type 14), with `interface/stealth_discovered.wav`.
 - **Shocks** (`DMG_SHOCK`, 256): `DMGFX_body_shock_emitter`, and for the player `DMGFX_hud_shock_emitter`, with `disciplines/potence/melee_hit.wav`.
 
-How long the freezing and shock effects last is not read: OpenBL keeps them 3 seconds. A blast (`DMG_BLAST`, 64; `0x10331144`) also throws the one struck: away from the damage's attacker (its inflictor failing that), centre to centre, or backward with neither, at the damage × 50 units a second within 200 and 1000, the vertical share tripled, handed to the character's throw virtual (slot `0x2a8`), which only `CBasePlayer` fills (`0x10171150`: added to its velocity, off the ground); NPCs are not thrown, nor is a physics object (it gets the force instead). Shipped sources: `la_ventruetower_2`'s `explosion_player` trigger (30 a second, `damagetype` 64) and the Chang brothers' thrown weapons (`item_w_chang_energy_ball`, `_ghost`: `Throwing`, aggravated, `DMG_BLAST`; the frag grenade is in the files but on no map). OpenBL (`sim::blast_throw_speed`, the program's damage events with the damage's attacker): the throw as the original's, played as a flying knockback (the throw animation for the side the blast comes from, the flight, the landing), which the original does not play; the Chang brothers' energy balls detonate as blasts of their item's 10 aggravated dice within 256 units, less the falloff ([blasts](#blasts), [melee.md](melee.md#npcs-throwing)).
+How long the freezing and shock effects last is not read: OpenBL keeps them 3 seconds. A blast throws too: next.
+
+### Thrown by a blast
+
+A blast (`DMG_BLAST`, 64; `0x1033113c`) throws whoever it strikes, the player and NPCs alike. `OnTakeDamage` does this before the dice are rolled, so a blast that is soaked whole still throws. Read in `vampire.dll`, not seen running.
+
+- **Which way:** away from the damage's attacker (its inflictor failing that), centre to centre, or backward with neither.
+- **The player:** at the damage × 50 units a second, within 200 and 1000. The damage is the number of its dice (`CVDmg_t::GetDmg`, `0x101faa70`). The vertical share is tripled, and the whole is added to the player's velocity (slot `0x2a8`, `0x10171150`).
+- **An NPC:** a flying knockback (`0x10344f80`, kind 2), which a template with `Disallow_Knockbacks` refuses.
+- **A physics object** is not thrown so: it gets the damage's force.
+
+What blasts in the shipped maps: the `params_explosion`s ([physics.md](physics.md#params_explosion)), `env_physexplosion`, `la_ventruetower_2`'s `explosion_player` trigger (30 a second, `damagetype` 64), the Chang brothers' energy balls ([melee.md](melee.md#npcs-throwing)) and united attack, Andrei's charge, and Bach's grenades ([bach.md](bach.md#his-grenades)).
+
+*OpenBL's:*
+
+- **Always off the ground.** The player goes up at 200 units a second or more (`sim::kBlastLift`). The original's line goes straight away from the blast, so one level with the player's middle slides them along the floor, and one above it presses them into it.
+- **Away from where it went off,** not from whoever set it off.
+- **The player's flying knockback:** the animation for the side the blast comes from, the flight and the landing. The original plays none.
+- **How hard an NPC is thrown:** as by a blow whose attack value is the blast's dice, 10 at most.
+- **The dead:** whoever the blast kills falls limp, thrown the same way.
+
+Until 2027-01-02 OpenBL threw the player alone, and by the points left after the soak. A blast soaked whole threw nobody: nearly every one of Bach's grenades, which have a single die. In the beach house (`sm_beachhouse_1`) the middle of the water heater is higher than the player's, so its blast pressed them into the floor. Code: `World::BlastThrow`, `sim::blast_throw`, and the program's `throw_by_blast`. Test: `tests/test_blasts.cpp`. Seen off the screen in the beach house, with the player thrown and an NPC thrown both alive and killed by it, and in Bach's fight. The Chang brothers' blasts and Andrei's have not been looked at since. Not playtested.
 
 ## Catching fire
 

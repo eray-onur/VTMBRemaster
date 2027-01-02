@@ -104,6 +104,10 @@ public:
     static constexpr float kGrenadeFuse = 3.0f;      // A grenade goes off this after it is thrown.
     // The frag grenade's m_flDmgRadius (its Spawn, 0x103ee274): its light's
     // reach; its blast and shake reach twice it (Detonate, 0x103ef260).
+    // OpenBL's: with ground this near under its point, a grenade is tossed
+    // up this fast too (docs/scripting/bach.md#his-grenades).
+    static constexpr float kGrenadeLedge = 64.0f;
+    static constexpr float kGrenadeToss = 300.0f;
     static constexpr float kGrenadeLight = 512.0f;
     static constexpr float kGrenadeRadius = 1024.0f;
     static constexpr int kSightTraces = 10;          // His look for a camper: ten lines.

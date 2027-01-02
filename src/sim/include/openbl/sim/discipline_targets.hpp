@@ -334,6 +334,9 @@ private:
     std::map<EntityId, Sway> swayed_; // While the player's Presence lasts.
     std::function<PresenceFoe(EntityId)> presence_foe_;
     std::vector<EntityId> falters_;
+    // A power's `points` on `id` (0x101de2f0), soaked by its armour and
+    // Fortitude (soaked_discipline): what was left of them.
+    float hurt_by_power(World& world, EntityId id, const Character& victim, float points, EntityId by);
     std::mt19937 rng_{20041116};
 };
 

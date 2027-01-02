@@ -201,13 +201,35 @@ int roll_damage(const Character& target, const DiceDamage& damage, std::mt19937&
                             damage_filter(target, damage.kind, damage.bits));
 }
 
-float soaked_points(const Character& target, DamageKind kind, float points, int bits, std::mt19937& rng) {
+namespace {
+
+// `points` less the target's soak, never below 0.
+float less_soak(const Character& target, DamageKind kind, float points, int bits, std::mt19937& rng) {
     int soak = target.current("Automatic_Soak_Successes");
     if (!(bits & damage_bits::Aggravated)) {
         const int pool = target.trait(soak_feat(kind, bits, target.kindred)).value_or(0);
         soak += roll_dice(pool, soak_difficulty(target), rng).net();
     }
-    return std::max(0.0f, points - static_cast<float>(soak)) * damage_filter(target, kind, bits);
+    return std::max(0.0f, points - static_cast<float>(soak));
+}
+
+} // namespace
+
+float soaked_points(const Character& target, DamageKind kind, float points, int bits, std::mt19937& rng) {
+    return less_soak(target, kind, points, bits, rng) * damage_filter(target, kind, bits);
+}
+
+float soaked_discipline(const Character& target, float points, std::mt19937& rng) {
+    return less_soak(target, DamageKind::Lethal, points, damage_bits::Club, rng);
+}
+
+formats::Vec3 blast_throw(const formats::Vec3& centre, const formats::Vec3& from, const formats::Vec3& velocity,
+                          float points) {
+    const formats::Vec3 dir{centre[0] - from[0], centre[1] - from[1], centre[2] - from[2]};
+    const float length = std::max(std::sqrt(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]), 1e-3f);
+    const float speed = blast_throw_speed(points) / length;
+    return {velocity[0] + dir[0] * speed, velocity[1] + dir[1] * speed,
+            std::max(velocity[2] + dir[2] * speed * 3.0f, kBlastLift)};
 }
 
 float DamageRange::share(float distance) const {

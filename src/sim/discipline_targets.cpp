@@ -544,14 +544,8 @@ void DisciplineHits::land(World& world, const formats::DisciplineTarget& power, 
     // they fed on, the player's kill if it dies of it).
     if (const std::string_view dmg = hit->field("Dmg_Health_Src"); !dmg.empty() && source && !dead(*source)) {
         const float scale = victim ? victim->effect_percent("Damage", power.discipline) * 0.01f : 1.0f;
-        const float points = std::round(source->current("Max_Health") * roll_range(dmg, rng_) * scale / 100.0f);
-        if (points > 0) {
-            if (player && caster == player->id()) {
-                player->hurt(world, points, 0, id);
-            } else {
-                world.hurt_npc(caster, points, 0, id);
-            }
-        }
+        hurt_by_power(world, caster, *source,
+                      std::round(source->current("Max_Health") * roll_range(dmg, rng_) * scale / 100.0f), id);
     }
     // A source drained dry by a power the player cannot start (the
     // return, BloodCost 0: the loader's UserActivatable) ends the hit there
@@ -560,17 +554,10 @@ void DisciplineHits::land(World& world, const formats::DisciplineTarget& power, 
         begun_.push_back(h);
         return;
     }
-    // The damage: a percent of the target's Max_Health, plain.
+    // The damage: a percent of the target's Max_Health, soaked.
     if (const std::string_view dmg = hit->field("Dmg_Health"); !dmg.empty() && victim) {
         const float percent = roll_range(dmg, rng_) * damage_scale;
-        h.damage = std::round(victim->current("Max_Health") * percent / 100.0f);
-        if (h.damage > 0) {
-            if (player && id == player->id()) {
-                player->hurt(world, h.damage, 0, caster);
-            } else {
-                world.hurt_npc(id, h.damage, 0, caster);
-            }
-        }
+        h.damage = hurt_by_power(world, id, *victim, std::round(victim->current("Max_Health") * percent / 100.0f), caster);
     }
     // Blood back to the one it lands on (the blood shot's return to its
     // caster), and a buffer of health (Bloodshield).
@@ -624,6 +611,20 @@ void DisciplineHits::land(World& world, const formats::DisciplineTarget& power, 
     if (at_once) {
         cast_back(world, *at_once, caster, id);
     }
+}
+
+float DisciplineHits::hurt_by_power(World& world, EntityId id, const Character& victim, float points, EntityId by) {
+    if (points <= 0) {
+        return 0;
+    }
+    const float left = soaked_discipline(victim, points, rng_);
+    if (Player* player = world.player(); player && id == player->id()) {
+        world.note_struck(id); // Fortitude shows and sounds, soaked whole or not (Player::hurt).
+        player->hurt(world, left, 0, by);
+    } else {
+        world.hurt_npc(id, left, 0, by);
+    }
+    return left;
 }
 
 void DisciplineHits::cast_back(World& world, const formats::DisciplineBlock& casting, EntityId caster, EntityId from) {
@@ -1172,15 +1173,8 @@ float DisciplineHits::callback(World& world, EntityId target, std::string_view p
         // the callback's own scaling was not traced).
         const Character* by = character_of(world, h->caster);
         const float scale = by ? by->effect_percent("Damage", discipline) * 0.01f : 1.0f;
-        damage = std::round(victim->current("Max_Health") * roll_range(dmg, rng_) * scale / 100.0f);
-        if (damage > 0) {
-            Player* player = world.player();
-            if (player && target == player->id()) {
-                player->hurt(world, damage, 0, h->caster);
-            } else {
-                world.hurt_npc(target, damage, 0, h->caster);
-            }
-        }
+        damage = hurt_by_power(world, target, *victim,
+                               std::round(victim->current("Max_Health") * roll_range(dmg, rng_) * scale / 100.0f), h->caster);
     }
     return damage;
 }

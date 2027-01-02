@@ -87,6 +87,12 @@ int roll_damage(const Character& target, const DiceDamage& damage, std::mt19937&
 // OpenBL's: what is left of `points` that land whole, not in dice (a thrown
 // thing's), after the same soak and filter.
 float soaked_points(const Character& target, DamageKind kind, float points, int bits, std::mt19937& rng);
+// What is left of a discipline's damage (a hit's Dmg_Health, Dmg_Health_Src):
+// lethal and a club's (0x101de2f0), its points the hits themselves, less
+// the target's lethal soak (armour) and Fortitude. No damage filter: on
+// this way the original works one out and never multiplies by it
+// (docs/scripting/disciplines.md#a-powers-damage).
+float soaked_discipline(const Character& target, float points, std::mt19937& rng);
 // The feat a character soaks a kind of damage with: Kindred's
 // (Soak_vs_Bashing_Kindred ...) or mortals' (Soak_vs_Bashing ...).
 std::string_view soak_feat(DamageKind kind, int bits, bool kindred = true);
@@ -98,11 +104,22 @@ int defense_difficulty(const Character& c);
 float damage_filter(const Character& c, DamageKind kind, int bits);
 
 // A blast's throw of the player (DMG_BLAST; CreateDamageEffects at
-// 0x10331211): the damage times 50 units a second, within 200 and 1000.
+// 0x10331211): the damage times 50 units a second, within 200 and 1000. The
+// damage is its dice, which are rolled and soaked only after
+// (CVDmg_t::GetDmg, 0x101faa70).
 inline float blast_throw_speed(float points) {
     const float speed = points * 50.0f;
     return speed < 200.0f ? 200.0f : speed > 1000.0f ? 1000.0f : speed;
 }
+// How fast it leaves the player, struck at `centre` by a blast at `from`
+// while moving at `velocity`: away from it at that speed, the vertical
+// share tripled, added to what they had. *OpenBL's:* up at no less than
+// kBlastLift, as a thrown NPC goes up. The original's goes straight away
+// from the blast, so one level with the player's middle only slid them
+// along the floor, and one above it pressed them into it.
+constexpr float kBlastLift = 200.0f;
+formats::Vec3 blast_throw(const formats::Vec3& centre, const formats::Vec3& from, const formats::Vec3& velocity,
+                          float points);
 
 // --- Melee (docs/scripting/melee.md#resolution) ------------------------------
 

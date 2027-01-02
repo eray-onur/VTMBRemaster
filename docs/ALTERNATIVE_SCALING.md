@@ -83,7 +83,7 @@ Each target of a Salvo has its own hit and its own roll. The Salvo reaches every
 - **The modifier:** it ignores the Thaumaturgy "Damage" modifier.
 - **The stratum default:** `target_kind` takes a missing stratum as 0 rather than −1. For these two powers that changes nothing in vanilla: Human and Supernatural both give 35%, and every boss has a stratum. Other powers do differ: OpenBL sends an unstratified supernatural NPC to `Hit_Human` instead of `Hit_Supernatural`.
 
-[disciplines.md](scripting/disciplines.md#powers-aimed-at-others) still calls the damage rule an unread assumption. [damage.md](scripting/damage.md#dice-damage) says the damage filter applies to every dice damage, which is not so for this path.
+The soak (armour and Fortitude) is the original's since 2027-01-02 ([disciplines.md](scripting/disciplines.md#a-powers-damage)), and the caster's "Damage" modifier counts. As in the original, the [damage filter](scripting/damage.md#the-damage-filter) does not.
 
 ### The problem
 

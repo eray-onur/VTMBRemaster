@@ -196,6 +196,10 @@ The points are `info_node_shoot_at`s `grenade_spawn_1` to `_10` (no `_8`; 1 to 4
 - calls the game rules' `RadiusDamage` (`sim::World::radius_damage`) over twice that radius, 1024 units, with its activation's damage. That is `1 Lethal Throwing DMG_BLAST`: 1 die, the floor of the falloff. Bach is not spared;
 - shakes the screen (25, 150, 1 s, over 1024).
 
+**Over the cliff.** The points for zones 5, 6 and 9 stand 20 units over the top of the cliff, some 60 units short of its edge along the throw, which is meant to take the grenade over it. *OpenBL's:* a grenade made with ground within 64 units under its point is also tossed up at 300 units a second, so it clears the edge in the air. How far the original's physics roll it was not read. Until 2027-01-02 OpenBL's friction stopped it on the top, where its blast reached nobody below.
+
+**What it does.** One die is mostly soaked, so a grenade seldom hurts. It throws the player all the same ([damage.md](damage.md#thrown-by-a-blast)), away from where it went off. In a trial of 20 places in each zone, it caught the player at about 17 in zone 5, 15 in 6, 11 in 7, 15 in 9 and none in 10. In zone 10 it is thrown from `grenade_spawn_10` as the map has it and stops on the stairs, out of sight of the zone.
+
 **Shot first.** A grenade shot before it goes off is removed without a blast (`CBaseEntity`'s `OnTakeDamage` and `Event_Killed`). OpenBL makes it a `prop_physics` of the item's world model (`g_pineapple.mdl`) with 1 health. Its physics are OpenBL's (`sim::PhysicsProps`, from the model's `.phy`). It keeps its fuse in its own keyvalue, so a loaded game's grenade still goes off.
 
 *Inferred:* the blast is credited to Bach. The original credits whoever its damage record names, which is most likely the world.

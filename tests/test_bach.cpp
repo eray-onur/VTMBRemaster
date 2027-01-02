@@ -112,6 +112,7 @@ TEST_CASE("Bach integration: the warned shot, the grenade for a camper, the holy
     combat.set_chooser([&](sim::EntityId who) { return bach.choose(world, actions, combat, who, t); });
     std::vector<std::string> log;
     std::size_t blows = 0, bursts = 0, rearmed = 0;
+    formats::Vec3 burst{};
     const auto run = [&](float seconds) {
         for (const float end = t + seconds; t < end; t += 1.0f / 60.0f) {
             world.advance(1.0 / 60.0);
@@ -122,7 +123,10 @@ TEST_CASE("Bach integration: the warned shot, the grenade for a camper, the holy
                 log.push_back(std::move(line));
             }
             blows += bach.take_blows().size();
-            bursts += bach.take_bursts().size();
+            for (const formats::Vec3& at : bach.take_bursts()) {
+                ++bursts;
+                burst = at;
+            }
             rearmed += bach.take_rearmed().size();
         }
     };
@@ -197,6 +201,7 @@ TEST_CASE("Bach integration: the warned shot, the grenade for a camper, the holy
     CHECK(said("'s grenade goes off") == 1);
     CHECK(said("'s grenade is gone") == 0);
     CHECK(bursts == 1);
+    CHECK(burst[2] < player.feet()[2] + 100.0f); // Over the cliff's edge, not on top of it.
     CHECK(said("throws a grenade") <= 2); // Never sooner than 5 s apart.
     // Seen again and hurt by a blow within 768 units: the holy light, the
     // teleport to his first node, and the run to the first run node.

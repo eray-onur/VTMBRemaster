@@ -190,6 +190,9 @@ struct HurtFrom {
     // A death the game has decided on, not a wound: mods' scripts are not
     // asked about it (World::Rulings).
     bool certain = false;
+    // A blast's dice as they reached it, which throw it whatever it soaked
+    // of them (World::BlastThrow); 0: its points throw it, if any.
+    float blast_dice = 0;
 };
 
 // A model's collision shape for traces: its .phy's pieces (VPhysics), else
@@ -791,6 +794,21 @@ public:
         discipline_hits_.on_damage(*this, event.victim); // ShouldRemove_OnTakeDamage.
     }
     std::vector<DamageEvent> take_damage_events() { return std::exchange(damage_events_, {}); }
+    // Someone a blast (DMG_BLAST) struck, soaked whole or not, to be thrown
+    // (CreateDamageEffects, 0x1033113c, before the dice are rolled;
+    // docs/scripting/damage.md#thrown-by-a-blast): away from `from` (none:
+    // backward), as hard as its dice, `points`, make it.
+    struct BlastThrow {
+        EntityId victim = kNoEntity;
+        std::optional<formats::Vec3> from;
+        float points = 0;
+    };
+    void note_blast_throw(const BlastThrow& thrown) {
+        if (blast_throws_.size() < 64) {
+            blast_throws_.push_back(thrown);
+        }
+    }
+    std::vector<BlastThrow> take_blast_throws() { return std::exchange(blast_throws_, {}); }
     // What mods' scripts may hear of (docs/MODS.md#events; OpenBL's), for
     // game::ModEvents: kept only while a mod listens (set_telling), the
     // latest step's, in order.
@@ -1998,6 +2016,7 @@ private:
     mutable std::uint64_t sound_files_turn_ = 0; // vfs::GameFileSystem::changed_since.
     std::optional<double> last_combat_, last_seen_fighting_, last_search_;
     std::vector<DamageEvent> damage_events_;
+    std::vector<BlastThrow> blast_throws_;
     struct NpcFire {
         double out_at = 0; // When it goes out by itself.
         bool lit = false;

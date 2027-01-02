@@ -1421,6 +1421,9 @@ int Player::hurt(World& world, float amount, int bits, EntityId attacker) {
     if (!c || dead() || god) {
         return 0; // god: OnTakeDamage returns first (0x1016307e).
     }
+    if (amount > 0) {
+        note_blast(world, amount, bits, attacker, {});
+    }
     amount = world.change_damage(id(), attacker, amount, bits);
     if (amount > 0) {
         world.note_struck(id());
@@ -1464,10 +1467,23 @@ int Player::hurt_unsoaked(World& world, float amount, int bits, EntityId attacke
     return hurt(world, points, bits, attacker);
 }
 
-int Player::hurt(World& world, const DiceDamage& damage, EntityId attacker) {
+// A blast throws them, soaked whole or not (World::BlastThrow): away from
+// `from`, else from the middle of whoever it is by.
+void Player::note_blast(World& world, float points, int bits, EntityId attacker,
+                        const std::optional<formats::Vec3>& from) {
+    if (bits & damage_bits::Blast) {
+        const bool by = !from && attacker != kNoEntity && world.entity(attacker);
+        world.note_blast_throw({id(), by ? std::optional(world.world_center(attacker)) : from, points});
+    }
+}
+
+int Player::hurt(World& world, const DiceDamage& damage, EntityId attacker, const std::optional<formats::Vec3>& from) {
     Character* c = character();
     if (!c || dead() || god) {
         return 0;
+    }
+    if (damage.dice > 0) {
+        note_blast(world, static_cast<float>(damage.dice), damage.bits, attacker, from);
     }
     // The dice's points go on as plain damage (OnTakeDamage_Alive), with the
     // damage's bits. Fortitude shows and sounds before they are rolled,

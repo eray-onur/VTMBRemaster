@@ -9320,6 +9320,9 @@ private:
             }
             dying_[id] = {0.0f, 0.0f, 0.0f};
         }
+        for (const sim::World::BlastThrow& thrown : simulation_->take_blast_throws()) {
+            throw_by_blast(thrown);
+        }
         for (auto it = dying_.begin(); it != dying_.end();) {
             const bool mine = player && it->first == player->id();
             const auto pose = characters_->bone_pose(drawn(it->first));
@@ -11785,38 +11788,6 @@ private:
                     effect("DMGFX_hud_shock_emitter", 3.0f, CharacterEffect::Screen::Center);
                 }
                 simulation_->play_sound(d.victim, "disciplines/potence/melee_hit.wav");
-            }
-            // A blast (DMG_BLAST, 64) throws the player: away from the
-            // damage's attacker, centre to centre (backward with none), at
-            // its damage x 50 units a second within 200 and 1000, the
-            // vertical share tripled, added to its velocity (0x10331144;
-            // CBasePlayer's 0x10171150 takes it, NPCs' is empty). OpenBL
-            // plays the flying knockback for it.
-            if ((d.bits & 64) && mine && !player->dead() && can_be_knocked(*player)) {
-                const formats::Vec3 at = player->feet();
-                const formats::Vec3 centre{at[0], at[1], at[2] + 36.0f};
-                const sim::Entity* from = d.attacker != sim::kNoEntity ? simulation_->entity(d.attacker) : nullptr;
-                formats::Vec3 source;
-                if (from) {
-                    source = from->origin();
-                } else {
-                    const float yaw = player->facing() * 0.017453292f;
-                    source = {centre[0] + std::cos(yaw), centre[1] + std::sin(yaw), centre[2]};
-                }
-                const formats::Vec3 dir{centre[0] - source[0], centre[1] - source[1], centre[2] - source[2]};
-                const float length = std::max(std::sqrt(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]), 1e-3f);
-                const float speed = sim::blast_throw_speed(d.points);
-                const formats::Vec3& v = player->velocity();
-                const formats::Vec3 thrown{v[0] + dir[0] / length * speed, v[1] + dir[1] / length * speed,
-                                           v[2] + dir[2] / length * speed * 3.0f};
-                static constexpr const char* kAway[] = {"BACK", "LEFT", "FORWARD", "RIGHT"};
-                const game::StruckSide side = game::struck_side(at, player->facing(), source);
-                const std::string into = std::string("ACT_KNOCKBACK_FLYING_INTO_") + kAway[static_cast<int>(side)];
-                sim::Player& me = *simulation_->player();
-                if (!throw_player(me, thrown, source, into)) {
-                    me.launch(thrown);
-                }
-                std::cout << "blast: thrown at " << speed << " (" << into << ")\n";
             }
         }
         // NPCs catching fire (docs/scripting/damage.md#catching-fire): the
@@ -18106,6 +18077,80 @@ private:
     static bool throws_by_nature(const sim::Entity& e) {
         return sim::sheriff_man_class(e.classname()) || sim::manbat_class(e.classname());
     }
+    // A blast (DMG_BLAST) throws whoever it strikes, soaked whole or not
+    // (CreateDamageEffects, 0x1033113c; docs/scripting/damage.md#thrown-by-a-blast):
+    // the player off their feet at its speed, an NPC by a flying knockback
+    // (0x10344f80, kind 2), both away from it, or backward when nobody and
+    // nothing is behind it. Whom it killed falls limp thrown so.
+    void throw_by_blast(const sim::World::BlastThrow& b) {
+        sim::Player* player = simulation_->player();
+        const bool mine = player && b.victim == player->id();
+        const sim::Entity* e = mine ? nullptr : simulation_->entity(b.victim);
+        const sim::Character* c = mine ? player->character() : simulation_->character(b.victim);
+        if (!c || (!mine && (!e || e->removed()))) {
+            return;
+        }
+        const formats::Vec3 at = mine ? player->feet() : e->position();
+        const float facing = (mine ? player->facing() : e->yaw()) * 0.017453292f;
+        const formats::Vec3 centre{at[0], at[1], at[2] + 36.0f};
+        const formats::Vec3 from =
+            b.from.value_or(formats::Vec3{centre[0] + std::cos(facing), centre[1] + std::sin(facing), centre[2]});
+        static constexpr const char* kAway[] = {"BACK", "LEFT", "FORWARD", "RIGHT"};
+        if (mine) {
+            const formats::Vec3 thrown = sim::blast_throw(centre, from, player->velocity(), b.points);
+            if (player->dead()) {
+                player->launch(thrown); // The body falls with it.
+                if (const auto it = dying_.find(b.victim); it != dying_.end()) {
+                    it->second = thrown;
+                }
+                return;
+            }
+            if (!can_be_knocked(*player)) {
+                return;
+            }
+            const std::string into = std::string("ACT_KNOCKBACK_FLYING_INTO_") +
+                                     kAway[static_cast<int>(game::struck_side(at, player->facing(), from))];
+            if (!throw_player(*player, thrown, from, into)) {
+                player->launch(thrown);
+            }
+            std::cout << "blast: thrown at " << sim::blast_throw_speed(b.points) << ", up at " << thrown[2] << " (" << into
+                      << ")\n";
+            return;
+        }
+        // (OpenBL's: as hard as the attack value its dice would be.)
+        const float value = std::min(b.points, 10.0f);
+        if (sim::dead(*c)) {
+            if (const auto it = dying_.find(b.victim); it != dying_.end()) { // Not one that plays its own death.
+                const float dx = at[0] - from[0], dy = at[1] - from[1], d = std::max(std::hypot(dx, dy), 1.0f);
+                const auto [ground, up] = game::NpcActions::launch_speed(value);
+                it->second = {dx / d * ground, dy / d * ground, up};
+            }
+            return;
+        }
+        if (!c->knockbacks || !sim::npc_character_class(e->classname()) || never_reacts(*e) ||
+            dying_.contains(b.victim) || ragdolls_.contains(b.victim) || places_.dying(b.victim) ||
+            fire_cannot_take(b.victim) || stands_firm(b.victim, sim::damage_bits::Blast)) {
+            return;
+        }
+        std::array<std::vector<std::string>, 4> flying;
+        for (std::size_t s = 0; s < flying.size(); ++s) {
+            flying[s] = {std::string("ACT_KNOCKBACK_FLYING_INTO_") + kAway[s]};
+        }
+        const std::string played = npc_actions_.react(*simulation_, b.victim, from, sim::DefenderReaction::Hit, &flying, {},
+                                                      false, value, fight_clock_, melee_rng_);
+        if (played.empty()) {
+            return;
+        }
+        npc_combat_.interrupt(b.victim);
+        crouchers_.interrupt(b.victim);
+        hengeyokai_.interrupt(b.victim);
+        gargoyle_.interrupt(b.victim);
+        if (sim::tzimisce_headclaw_class(e->classname())) {
+            tzimisce_headclaw_.interrupt(b.victim);
+        }
+        std::cout << "blast: " << (e->targetname().empty() ? e->classname() : e->targetname()) << " thrown (" << played
+                  << ")\n";
+    }
     // Someone a thrown NPC flew into goes flying in turn, unhurt and with no
     // grudge (0x102a0870; docs/scripting/melee.md#knocked-over): one alive
     // and free to act (0x1028a190, 0x102c1170), not one whose template has
@@ -18184,6 +18229,33 @@ private:
             props_->add_decal(-1, decal, t.end);
         }
     }
+    // A blast of `by`'s catching the player: an energy ball's or a grenade's
+    // dice less RadiusDamage's falloff (sim::World::radius_damage; the NPCs
+    // in reach were hurt there), or a boss's own blast
+    // (CausePlayerAOEDamage, 0x103c7230: Andrei's charge, the Chang
+    // brothers' united attack), whose knockback the player always takes,
+    // facing as they were. Each throws them besides (throw_by_blast).
+    void resolve_blast(sim::Player& player, const game::NpcBlow& blow, const sim::Entity& by) {
+        const bool grenade = blow.blast_at.has_value(), ball = !grenade && blow.knockback.empty();
+        const int taken = player.hurt(*simulation_, *blow.blast, blow.attacker, blow.blast_at);
+        sim::play_impact_sound(*simulation_, simulation_->surface_properties().find("flesh"),
+                               sim::impact_group(*simulation_, ball      ? "item_w_chang_energy_ball"
+                                                               : grenade ? "item_w_grenade_frag"
+                                                                         : std::string(by.value("additionalequipment"))),
+                               taken > 0 ? sim::ImpactOutcome::Norm : sim::ImpactOutcome::Soak, player.id(), player.eye());
+        std::cout << (by.targetname().empty() ? by.classname() : by.targetname())
+                  << (ball ? "'s energy ball" : grenade ? "'s grenade" : "'s blast") << " catches you: " << taken
+                  << " damage, " << sim::hit_points(*player.character()) << " left";
+        const game::MeleeAttack* r = blow.knockback.empty() ? nullptr : melee_moves_.reaction(blow.knockback);
+        if (r && !player.dead() && can_be_knocked(player)) {
+            fighter_.recoil(*r, player_clock_);
+            faced_attack_ = fighter_.count();
+            attack_yaw_ = player.facing();
+            npc_combat_.player_knocked(fight_clock_ + r->duration);
+            std::cout << " (" << r->label << ")";
+        }
+        std::cout << "\n";
+    }
     void resolve_npc_blow(sim::Player& player, const game::NpcBlow& blow) {
         simulation_->note_combat();
         const sim::Entity* e = simulation_->entity(blow.attacker);
@@ -18209,7 +18281,14 @@ private:
             // Her tentacles', or her spit's for the charge and a spit.
             weapon = blow.attack ? ming_xiao_.weapon(blow.attacker) : ming_xiao_.spit_weapon();
         }
-        if (!e || !attacker || !me || !weapon || player.dead()) {
+        if (!e || !attacker || !me || player.dead()) {
+            return;
+        }
+        if (blow.blast) { // Whatever they hold.
+            resolve_blast(player, blow, *e);
+            return;
+        }
+        if (!weapon) {
             return;
         }
         // The guard covers blows from in front (the half it faces).
@@ -18219,36 +18298,6 @@ private:
                                               0;
         sim::MeleeRoll roll =
             sim::roll_melee(*attacker, *me, *weapon, melee_rng_, guarded ? sim::guard_dice(*me) : 0);
-        if (blow.blast) {
-            // An energy ball's detonation catching the player: the ball's
-            // dice (10 aggravated, DMG_BLAST) less RadiusDamage's falloff
-            // (sim::World::radius_damage; the NPCs in reach were hurt
-            // there), whose blast throws them away from the thrower (the
-            // damage effects). Or a boss's blast
-            // (CausePlayerAOEDamage, 0x103c7230: Andrei's charge, the Chang
-            // brothers' united attack), whose knockback the player always
-            // takes, facing as they were.
-            const bool ball = blow.knockback.empty();
-            const int taken = player.hurt(*simulation_, *blow.blast, blow.attacker);
-            const formats::Vec3 eye = player.eye();
-            sim::play_impact_sound(
-                *simulation_, simulation_->surface_properties().find("flesh"),
-                sim::impact_group(*simulation_, ball ? "item_w_chang_energy_ball" : std::string(e->value("additionalequipment"))),
-                taken > 0 ? sim::ImpactOutcome::Norm : sim::ImpactOutcome::Soak, player.id(), eye);
-            std::cout << (e->targetname().empty() ? e->classname() : e->targetname())
-                      << (ball ? "'s energy ball catches you: " : "'s blast catches you: ") << taken << " damage, "
-                      << sim::hit_points(*me) << " left";
-            const game::MeleeAttack* r = ball ? nullptr : melee_moves_.reaction(blow.knockback);
-            if (r && !player.dead() && can_be_knocked(player)) {
-                fighter_.recoil(*r, player_clock_);
-                faced_attack_ = fighter_.count();
-                attack_yaw_ = player.facing();
-                npc_combat_.player_knocked(fight_clock_ + r->duration);
-                std::cout << " (" << r->label << ")";
-            }
-            std::cout << "\n";
-            return;
-        }
         if (blow.points > 0.0f) {
             // The werewolf running the player over (docs/scripting/werewolf.md):
             // no dice, no soak, no guard.

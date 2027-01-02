@@ -348,7 +348,10 @@ public:
     // fire OnPlayerTookDamage, and OnPlayerKilled when it kills. Returns the
     // points taken.
     int hurt(World& world, float amount, int bits, EntityId attacker = kNoEntity);
-    int hurt(World& world, const DiceDamage& damage, EntityId attacker = kNoEntity);
+    // `from`: where a blast went off, if it throws them away from there and
+    // not from its attacker (World::BlastThrow).
+    int hurt(World& world, const DiceDamage& damage, EntityId attacker = kNoEntity,
+             const std::optional<formats::Vec3>& from = {});
     // Plain damage that nothing has soaked: a fire's, a door's, a zombie's
     // bite (hurt above is also for blows whose soak is off already). As
     // hurt, but for Fortitude's part of it (OpenBL's: braced,
@@ -595,6 +598,7 @@ private:
     // A blow landed: a feed under way, not on a rat, ends (OnTakeDamage).
     void struck_while_feeding(World& world);
     float unsoaked_rest_ = 0; // hurt_unsoaked: the part of a point not taken yet.
+    void note_blast(World& world, float points, int bits, EntityId attacker, const std::optional<formats::Vec3>& from);
     bool buddha_spares(float amount); // buddha: true if the blow is to leave one point instead.
     // Footsteps, as vampire.dll's step sound update times and voices them.
     void step_sounds(World& world, const UserCommand& cmd, float dt);

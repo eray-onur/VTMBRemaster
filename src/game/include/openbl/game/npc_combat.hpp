@@ -111,6 +111,9 @@ struct NpcBlow {
     // werewolf running into the player on its way through a hint
     // (CNPC_VWerewolf::UpdateFakeHull, 0x103d93b0). 0: none.
     float points = 0.0f;
+    // Where a blast went off, if it throws the player away from there and
+    // not from the attacker (Bach's grenades).
+    std::optional<formats::Vec3> blast_at;
 };
 
 // The seconds from an NPC's shot to its next (vampire.dll 0x102c5570, asked
