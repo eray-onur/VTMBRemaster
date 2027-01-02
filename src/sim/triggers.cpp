@@ -388,7 +388,7 @@ private:
         } else {
             // The trigger is the damage's inflictor and attacker: a blast's
             // throw (docs/scripting/damage.md#damage-effects) is away from it.
-            player->hurt(world, amount, static_cast<int>(number("damagetype")), id());
+            player->hurt_unsoaked(world, amount, static_cast<int>(number("damagetype")), id());
         }
         fire_output(world, "OnHurtPlayer", activator);
     }

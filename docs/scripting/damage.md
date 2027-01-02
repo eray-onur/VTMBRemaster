@@ -16,7 +16,7 @@ The **Health** stat counts damage taken: 0 is unhurt, `Max_Health` (100) is dead
 - Its whole points (truncated) go onto Health. Damage with any of the bits `0xC8000008` (`DMG_BURN` and three of Bloodlines' own) also goes onto `Health_Aggravated_Dmg`.
 - Then `OnTakeDamage` starts the slow healing over (`BeginVampHeal_HOT`), and if Health has reached `Max_Health` the character dies (`Event_Killed`). The `events_player` entities fire `OnPlayerTookDamage` and `OnPlayerKilled` (one map uses the latter).
 
-Plain damage, such as `trigger_hurt`'s, is not soaked at all.
+Plain damage, such as `trigger_hurt`'s, is not soaked at all. *OpenBL's:* the player's Fortitude takes a part of it ([disciplines.md](disciplines.md#fortitude-beyond)).
 
 ## Dice damage
 

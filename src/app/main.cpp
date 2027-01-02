@@ -89,6 +89,7 @@
 #include "openbl/game/break_shards.hpp"
 #include "openbl/game/shells.hpp"
 #include "openbl/game/flamethrower.hpp"
+#include "openbl/game/fortitude_sheen.hpp"
 #include "openbl/game/broken_glass.hpp"
 #include "openbl/game/glass_fracture.hpp"
 #include "openbl/game/glass_sounds.hpp"
@@ -1843,6 +1844,7 @@ public:
         blood_heal_until_ = 0;
         insight_ = {};
         insight_body_.reset();
+        sheen_.clear();
         // (The creations' model events: game::Tzimisce and
         // game::TzimisceHeadClaw watch the map's anew.)
         npc_actions_.unwatch_events();
@@ -3452,6 +3454,7 @@ public:
         simulation_->reactions().animals_tell_nobody = !options_ || options_->alternative_balancing;
         simulation_->frenzy().waits_for_hands = !options_ || options_->alternative_balancing;
         simulation_->discipline_hits().presence_beyond = !options_ || options_->alternative_balancing;
+        simulation_->discipline_hits().fortitude_beyond = !options_ || options_->alternative_balancing;
         if (command_down(input, "+use") || at_computer_) {
             simulation_->perception().note_player_action(sim::kObfuscateUsing);
         }
@@ -5281,6 +5284,42 @@ public:
                 characters_->set_material_override(body(*focus), "highlights/insight", insight_.amount() * 0.25f);
             }
             insight_body_ = focus;
+            // OpenBL's (docs/scripting/disciplines.md#fortitudes-sheen): the
+            // steady look the files have and nothing in the original sets
+            // (render fx 0x19), faintly over whoever has Fortitude at work,
+            // in and out over kSheenEase. The flash and the focus have the
+            // body before it, and whom Obfuscate hides shows none.
+            std::set<sim::EntityId> steeled;
+            if (!options_ || !options_->original_look) {
+                for (const sim::EntityId id : npcs) {
+                    const sim::Entity* e = simulation_->entity(id);
+                    const sim::Character* c = (!player || id != player->id()) && !e->hidden() && !e->removed()
+                                                  ? simulation_->character(id)
+                                                  : nullptr;
+                    if (c && sim::fortitude_sheen(*c)) {
+                        steeled.insert(id);
+                    }
+                }
+                if (sheet && hidden <= 0.0f && sim::fortitude_sheen(*sheet)) {
+                    steeled.insert(player->id());
+                }
+            }
+            const float eased = std::clamp(settings_.time - sheen_clock_, 0.0f, 0.25f) / kSheenEase;
+            sheen_clock_ = settings_.time;
+            for (const sim::EntityId id : steeled) {
+                sheen_.try_emplace(id, 0.0f);
+            }
+            for (auto it = sheen_.begin(); it != sheen_.end();) {
+                const auto& [id, was] = *it;
+                const bool free = !fortitude_struck_.contains(id) && insight_body_ != id;
+                it->second = std::clamp(was + (steeled.contains(id) ? eased : -eased), 0.0f, 1.0f);
+                if (free) {
+                    characters_->set_material_override(
+                        body(id), it->second > 0.0f ? "highlights/fortitude_character" : "",
+                        it->second * game::fortitude_sheen_alpha(settings_.time));
+                }
+                it = it->second <= 0.0f && !steeled.contains(id) ? sheen_.erase(it) : std::next(it);
+            }
         }
         // The beams shown (env_beam's, and the guns' tracers): the same in
         // every view of the frame.
@@ -8698,11 +8737,12 @@ private:
     // (`last_thrown`, on the world's clock). It staggers where it does not.
     // In the original each one that lands on an NPC throws it, and none the
     // player.
+    // (`braced`: what the player's Fortitude adds to their Stamina.)
     bool wins_throw(const std::string& item, const sim::Character& attacker, const sim::Character& victim,
-                    std::optional<float> last_thrown) {
+                    std::optional<float> last_thrown, int braced = 0) {
         const auto& items = simulation_->rules()->item_defs;
         const auto def = items.find(item);
-        const float chance = sim::throw_chance(def != items.end() ? def->second.knockback_chance : 0.0f, attacker, victim);
+        const float chance = sim::throw_chance(def != items.end() ? def->second.knockback_chance : 0.0f, attacker, victim, braced);
         const bool again = last_thrown && fight_clock_ - *last_thrown < sim::kThrowAgain;
         const bool wins = !again && std::uniform_real_distribution<float>(0.0f, 1.0f)(melee_rng_) < chance;
         std::cout << ", throw " << (again ? std::string("too soon again") : std::to_string(std::lround(chance * 100)) + "%")
@@ -14833,7 +14873,7 @@ private:
             }
         }
         if (const int points = wood && !player.dead() ? flames_.wood_at(player.feet()) : 0; points > 0) {
-            const int taken = player.hurt(*simulation_, static_cast<float>(points), sim::damage_bits::Burn);
+            const int taken = player.hurt_unsoaked(*simulation_, static_cast<float>(points), sim::damage_bits::Burn);
             std::cout << "flamethrower: the player stands in the fire, " << taken << " damage\n";
         }
     }
@@ -15886,6 +15926,9 @@ private:
     std::set<sim::EntityId> holstered_;                   // Theirs put away (check_weapon).
     std::map<sim::EntityId, sim::NpcState> weapon_states_; // Their states when last looked at.
     std::set<sim::EntityId> fortitude_struck_; // Bodies drawn in Fortitude's blow material now.
+    std::map<sim::EntityId, float> sheen_;     // How much of Fortitude's sheen is over each body (OpenBL's).
+    float sheen_clock_ = 0;                    // The scene's time it was last brought up to date.
+    static constexpr float kSheenEase = 0.4f;  // Seconds it takes to come and go.
     std::map<sim::EntityId, std::string> worn_ornaments_; // By wearer: the ornament's model.
     std::uint32_t sequence_stamp_ = 0;
     Conversation conversation_;
@@ -17925,7 +17968,7 @@ private:
                            fight_clock_ - last->second < sim::kShovedAgain;
         if (elysium || shoved_friend || again) {
             if (hit.crush > 0 && on_player) { // As in the original.
-                player->hurt(*simulation_, hit.crush, sim::damage_bits::Crush, hit.prop);
+                player->hurt_unsoaked(*simulation_, hit.crush, sim::damage_bits::Crush, hit.prop);
             } else if (hit.crush > 0) {
                 simulation_->hurt_npc(hit.victim, hit.crush, sim::damage_bits::Crush, hit.prop);
             }
@@ -17955,13 +17998,17 @@ private:
                   << " for " << raw << (guarded ? ", guarded" : "") << ": " << points << " damage";
         const sim::HurledReaction reaction = guarded ? sim::HurledReaction::Flinch : sim::hurled_reaction(raw, hit.shoved);
         if (on_player) {
-            simulation_->flinch(player->id(), hit.way);
+            // (Soaked to nothing by Fortitude, it does not move them: soaked_whole.)
+            const bool stands = soaked_whole(*player, points);
+            if (!stands) {
+                simulation_->flinch(player->id(), hit.way);
+            }
             const int taken = player->hurt(*simulation_, points, sim::damage_bits::Club, hit.by);
             if (taken > 0) {
                 feel_struck(*player, from,
                             game::taken_weight(static_cast<float>(taken) / static_cast<float>(std::max(victim->current("Max_Health"), 1))));
             }
-            const game::MeleeAttack* r = reaction != sim::HurledReaction::Flinch && !player->dead() && can_be_knocked(*player) && !gun_ready_
+            const game::MeleeAttack* r = reaction != sim::HurledReaction::Flinch && !stands && !player->dead() && can_be_knocked(*player) && !gun_ready_
                                              ? melee_moves_.reaction("ACT_KNOCKBACK_NORMAL_HIGH_BACK")
                                              : nullptr;
             if (r) {
@@ -18189,7 +18236,7 @@ private:
         if (blow.points > 0.0f) {
             // The werewolf running the player over (docs/scripting/werewolf.md):
             // no dice, no soak, no guard.
-            const int taken = player.hurt(*simulation_, blow.points, sim::damage_bits::Crush, blow.attacker);
+            const int taken = player.hurt_unsoaked(*simulation_, blow.points, sim::damage_bits::Crush, blow.attacker);
             std::cout << (e->targetname().empty() ? e->classname() : e->targetname()) << " runs you over: " << taken
                       << " damage, " << sim::hit_points(*me) << " left";
             if (const game::MeleeAttack* r = melee_moves_.reaction(blow.knockback);
@@ -18262,12 +18309,12 @@ private:
             const float left = weapon->range.share(
                 blow.flown + std::hypot(body[0] - source[0], body[1] - source[1], body[2] - source[2]));
             const float multiplier = blow.share * static_cast<float>(met.size()) * left;
-            {
+            const int special = simulation_->special_damage(player.id(), blow.attacker);
+            const sim::RangedHit h = sim::ranged_damage(*attacker, *me, *weapon, multiplier, melee_rng_, true, special);
+            if (!soaked_whole(player, h.damage)) {
                 const auto& [s0, s1] = met.back().line;
                 simulation_->flinch(player.id(), {s1[0] - s0[0], s1[1] - s0[1], s1[2] - s0[2]});
             }
-            const int special = simulation_->special_damage(player.id(), blow.attacker);
-            const sim::RangedHit h = sim::ranged_damage(*attacker, *me, *weapon, multiplier, melee_rng_, true, special);
             const int taken = player.hurt(*simulation_, h.damage, weapon->damage.bits);
             // Each line's impact on the hitbox it met: norm with damage, else soak.
             ImpactHit last = player_blow_hit(player, e->position());
@@ -18375,13 +18422,21 @@ private:
             show_impact(blow_hit, blow_item, through > 0.0f ? sim::ImpactOutcome::Norm : sim::ImpactOutcome::Soak);
             return;
         }
-        simulation_->flinch(player.id(), {at[0] - from[0], at[1] - from[1], at[2] - from[2]});
         const int special = simulation_->special_damage(player.id(), blow.attacker);
         // One that gets through the guard does half, but no less than what
         // the attacker's Potence does through a block.
         const float points =
             std::max(sim::melee_damage(*me, roll, weapon->damage, 1.0f, special) * (guarded ? game::Guard::kSoftened : 1.0f),
                      sim::blocked_damage(*me, roll, weapon->damage, special));
+        // Fortitude holds the player up (OpenBL's:
+        // docs/scripting/disciplines.md#fortitude-beyond), but not against
+        // giants and bosses.
+        const bool mighty = game::strikes_through_guards(e->classname()) || throws_by_nature(*e) || attacker->boss ||
+                            e->number("is_bossmonster") != 0;
+        const bool stands = soaked_whole(player, points) && !mighty;
+        if (!stands) {
+            simulation_->flinch(player.id(), {at[0] - from[0], at[1] - from[1], at[2] - from[2]});
+        }
         const int taken = player.hurt(*simulation_, points, weapon->damage.bits);
         if (guarded) {
             std::cout << ", through the guard";
@@ -18412,7 +18467,7 @@ private:
         // 0x1016eb20, by the held weapon's ranged flags 0x6000).
         // Nor in a zombie's hold (can_be_knocked).
         std::string knockback;
-        if (blow.hit && can_be_knocked(player) && (!gun_ready_ || attacker->knockback_ranged_player)) {
+        if (blow.hit && !stands && can_be_knocked(player) && (!gun_ready_ || attacker->knockback_ranged_player)) {
             const auto& slots = blow.hit->reactions;
             const auto& slot = slots[static_cast<std::size_t>(side)].empty() ? slots[0] : slots[static_cast<std::size_t>(side)];
             if (!slot.empty()) {
@@ -18422,7 +18477,8 @@ private:
         // One made to throw may only stagger (OpenBL's: wins_throw), and
         // against a raised guard does no more.
         if (std::string_view(knockback).starts_with("ACT_KNOCKBACK_FLYING_INTO") && !player.dead() &&
-            (guarded || (!throws_by_nature(*e) && !wins_throw(blow_item, *attacker, *me, player_thrown_at_)))) {
+            (guarded || (!throws_by_nature(*e) && !wins_throw(blow_item, *attacker, *me, player_thrown_at_,
+                                                                     mighty ? 0 : player.braced(*simulation_))))) {
             knockback = game::stagger_for(knockback);
         }
         // A flying knockback throws the player as it throws NPCs (away from
@@ -18460,8 +18516,29 @@ private:
             }
         }
         std::cout << ", " << special_note(special) << taken << " damage, " << sim::hit_points(*me) << " left"
-                  << (r ? " (" + r->label + ")" : "") << "\n";
+                  << (r ? " (" + r->label + ")" : "") << (stands ? " (you stand firm)" : "");
+        // Bare hands (not a dog's teeth) break on it: the striker recoils as
+        // from a block, and is open to blows for a moment.
+        if (stands && (formats::iequals(blow_item, "item_w_fists") || formats::iequals(blow_item, "item_w_zombie_fists")) &&
+            !sim::dog_class(e->classname()) && npc_combat_.recoil(*simulation_, npc_actions_, blow.attacker, fight_clock_)) {
+            open_[blow.attacker] = fight_clock_ + kFistsBroken;
+            std::cout << "; it recoils";
+        }
+        std::cout << "\n";
     }
+    // Whether `points`, a blow's that reached the player, are none because
+    // Fortitude soaked them (sim::Player::braced; OpenBL's). Whether or not
+    // that rule is on, a blow soaked whole shows and sounds as any other
+    // (docs/scripting/disciplines.md#fortitude): Player::hurt, told of no
+    // damage, does not see to it.
+    bool soaked_whole(const sim::Player& player, float points) {
+        if (points >= 1.0f) {
+            return false;
+        }
+        simulation_->note_struck(player.id());
+        return player.braced(*simulation_) > 0;
+    }
+    static constexpr float kFistsBroken = 0.75f; // Seconds it neither dodges nor blocks; half a timed block's.
     bool fists_ = false;    // Readied.
     // The frenzy's prey (docs/scripting/frenzy.md), when it last tried to
     // feed on it, and whether that was refused (it is struck from then on).

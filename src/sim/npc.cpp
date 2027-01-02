@@ -1225,7 +1225,7 @@ bool thinking_npc(World& world, EntityId id) {
 // BurnHitbox, 0x1032f770: fire OpenBL does not draw.)
 void burn_player(World& world, EntityId croucher, float damage) {
     if (Player* p = world.player()) {
-        p->hurt(world, damage, damage_bits::Burn, croucher);
+        p->hurt_unsoaked(world, damage, damage_bits::Burn, croucher);
     }
 }
 

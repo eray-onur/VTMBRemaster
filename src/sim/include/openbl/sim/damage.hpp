@@ -71,6 +71,13 @@ struct DiceDamage {
     int dice = 0;
     int bits = 0; // Source damage bits (DMG_FALL ...).
 };
+// OpenBL's: the share of a damage that nothing soaks (a fire's, a closing
+// door's) left to one whose Fortitude is `level`: a tenth less a level, half
+// at the least (docs/scripting/disciplines.md#fortitude-beyond).
+float unsoaked_share(int level);
+// OpenBL's: whether `c` has Fortitude at work to be seen (its sheen): a
+// vampire's own, not the hunters' faith, which the files hang on the same.
+bool fortitude_sheen(const Character& c);
 // What it does to `target` (the original's damage callback): the dice
 // rolled at difficulty 6, at least one success unless they botch; less the
 // target's soak (Automatic_Soak_Successes, and unless aggravated a roll of
@@ -164,7 +171,8 @@ float stealth_attack_scale(const HealthRules& rules, int obfuscate_level);
 // throw staggers. One thrown is not thrown by a blow again for kThrowAgain
 // seconds.
 inline constexpr float kThrowChance = 0.1f, kThrowPerPoint = 0.1f, kThrowAgain = 5.0f;
-float throw_chance(float weapon_chance, const Character& attacker, const Character& victim);
+// `braced`: so many points more of Stamina against it (Player::braced).
+float throw_chance(float weapon_chance, const Character& attacker, const Character& victim, int braced = 0);
 
 // OpenBL's: staking (docs/scripting/melee.md#staking). A vampire a stake can
 // hold (World::can_be_staked) has less than kStakeBelow of its health left;

@@ -1805,7 +1805,7 @@ public:
                     break_apart(world, by);
                 }
                 // A quarter of it on the player, a slash (0x1010da64).
-                player->hurt(world, points * 0.25f, damage_bits::Slash, by);
+                player->hurt_unsoaked(world, points * 0.25f, damage_bits::Slash, by);
             }
         }
         // Stood on: the player's feet no lower than 2 under its top (its
@@ -2127,7 +2127,7 @@ public:
         }
         const auto points = static_cast<float>(number("damage"));
         if (Player* player = world.player(); player && player->id() == victim) {
-            player->hurt(world, points, 1 /* DMG_CRUSH */, id());
+            player->hurt_unsoaked(world, points, 1 /* DMG_CRUSH */, id());
         } else {
             world.hurt_npc(victim, points, 1, id());
         }

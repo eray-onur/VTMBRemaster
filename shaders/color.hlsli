@@ -199,18 +199,23 @@ uint lod_samples(float2 position, uint share, bool next) {
 // than the compiler's smear did), so it is a sheen, as the original shows.
 // `soften`: MaterialParams' (the mips between the drawn size and the stored;
 // 0 for a cubemap as stored), held to the size the cube bound really has (a
-// model with no cubemap near it takes the stored default).
+// model with no cubemap near it takes the stored default). Under 0: a sheen
+// however strong it is, by so many mips from the stored size (a forced
+// material blended thinly over a body: CharacterRenderer).
 static const float kSoftReflection = 0.35;
 static const float kCrispReflection = 0.7;
 static const float kSoftBeyond = 1.0;
 static const float kStoredCubemapSize = 32.0;
 
 float envmap_blur(TextureCube cube, float soften, float strength) {
-    if (soften <= 0.0) {
+    if (soften == 0.0) {
         return 0.0;
     }
     uint width, height;
     cube.GetDimensions(width, height);
+    if (soften < 0.0) {
+        return log2(max(float(width) / kStoredCubemapSize, 1.0)) - soften;
+    }
     const float mips = min(soften, log2(max(float(width) / kStoredCubemapSize, 1.0)));
     if (mips <= 0.0) {
         return 0.0;

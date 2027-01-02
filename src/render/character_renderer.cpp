@@ -1240,6 +1240,10 @@ constexpr std::uint32_t kVampire = 4096; // Eyes with $vampire: the iris unlit (
 constexpr std::uint32_t kDetail = 8192; // $detail.
 constexpr std::uint32_t kShadowBuild = 16384;
 constexpr std::uint32_t kFade = 32768;
+// How a sheer forced material reflects: so many mips under the stored
+// cubemap's size, and with so much of its colour. Crisp and in full colour, a
+// room's shapes show as blotches on the body (a diner's red seats).
+constexpr float kSheerSoften = 0.5f, kSheerSaturation = 0.2f;
 // Eyes: the eyeball in the mesh's MaterialParams (the iris's rows in
 // transform2_u/v, the ball and its aim in envmap_tint and envmap_tone).
 constexpr std::uint32_t kIrisProjected = 65536;
@@ -4378,6 +4382,11 @@ void CharacterRenderer::draw_instance(rhi::CommandList& cmd, const std::array<fl
             std::memcpy(&data[32 + b * 12], shown_pose[b].data(), 12 * sizeof(float));
         }
         const bool fading = shown_alpha < 1.0f && !shadow_build;
+        // A forced material given an alpha blends by it, though it names no
+        // $translucent, as Source's shaders do with a $alpha under 1
+        // (Fortitude's sheen).
+        const bool sheer = forced && forced == inst.forced && inst.forced_alpha && *inst.forced_alpha < 1.0f &&
+                           !forced->translucent && !shadow_build;
         std::vector<std::uint32_t> params_rows;
         std::vector<bool> iris_projected;
         std::optional<glm::vec3> target;
@@ -4393,6 +4402,10 @@ void CharacterRenderer::draw_instance(rhi::CommandList& cmd, const std::array<fl
                                    : MaterialParams{};
             if (forced && forced == inst.forced && inst.forced_alpha) {
                 p.color[3] = *inst.forced_alpha; // (set_material_override's alpha.)
+            }
+            if (sheer) {
+                p.envmap_tone[2] = -kSheerSoften;
+                p.envmap_tone[0] *= kSheerSaturation;
             }
             if (fading) {
                 p.color[3] *= shown_alpha;
@@ -4684,7 +4697,7 @@ void CharacterRenderer::draw_instance(rhi::CommandList& cmd, const std::array<fl
             const bool core = two_parts && !translucent;
             const bool blended = m.translucent && !core;
             const bool cut_out = m.alpha_test || core;
-            const std::size_t blend_mode = burning ? 0 : !blended ? (fading ? 1 : 0) : (m.additive ? 2 : 1);
+            const std::size_t blend_mode = burning ? 0 : !blended ? (fading || sheer ? 1 : 0) : (m.additive ? 2 : 1);
             // Silhouettes: opaque and two-sided (the original's ShadowBuild material is $nocull).
             const rhi::Pipeline& plain = overlay        ? *overlay_pipeline
                                          : shadow_build ? *pipelines_[0][1]
@@ -4708,7 +4721,7 @@ void CharacterRenderer::draw_instance(rhi::CommandList& cmd, const std::array<fl
                        (m.self_illum ? kSelfIllum : 0) | (blended ? kTranslucent : 0) | (m.eyes ? kEyes : 0) |
                        (m.additive ? kAdditive : 0) | (m.bumpmap && settings.bumpmaps ? kBump : 0) |
                        (m.shipped_bumpmap && settings.hand_maps && settings.pixel_light && settings.bumpmaps ? kBump : 0) |
-                       (m.detail ? kDetail : 0) | (fading ? kFade : 0) | (m.eyes && projected ? kIrisProjected : 0) |
+                       (m.detail ? kDetail : 0) | (fading || sheer ? kFade : 0) | (m.eyes && projected ? kIrisProjected : 0) |
                        (m.teeth ? kTeeth : 0) | (m.eyes_vampire ? kVampire : 0);
             if (settings.pixel_light && !(m.unlit || settings.fullbright)) {
                 pc.flags |= kPixelLight;

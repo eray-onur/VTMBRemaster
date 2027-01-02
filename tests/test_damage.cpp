@@ -1033,6 +1033,16 @@ TEST_CASE("Damage integration: HurtNow, a second's worth at once from an enabled
         REQUIRE(c.current("Health") == 15);
         REQUIRE(world.fire_input(fire->id(), "HurtNow", "", kNoEntity, kNoEntity));
         CHECK(c.current("Health") == 20);
+        // Fortitude 5 takes half of it (OpenBL's; test_fortitude.cpp): of 5
+        // and 5, 2 and 3.
+        Character& me = *player.character();
+        me.set("Fortitude", 5);
+        me.set("BloodPool", 10);
+        REQUIRE(activate_discipline(me, "Fortitude") == Activation::Activated);
+        REQUIRE(world.fire_input(fire->id(), "HurtNow", "", kNoEntity, kNoEntity));
+        CHECK(c.current("Health") == 22);
+        REQUIRE(world.fire_input(fire->id(), "HurtNow", "", kNoEntity, kNoEntity));
+        CHECK(c.current("Health") == 25);
     }
     {
         // The Fu lab's lightning (strike_hurt: 2 a second, starts disabled):

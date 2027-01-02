@@ -1439,6 +1439,31 @@ int Player::hurt(World& world, float amount, int bits, EntityId attacker) {
     return taken;
 }
 
+int Player::braced(const World& world) const {
+    const Character* c = character();
+    return c && world.discipline_hits().fortitude_beyond ? std::max(0, c->current("Active_Fortitude")) : 0;
+}
+
+int Player::hurt_unsoaked(World& world, float amount, int bits, EntityId attacker) {
+    const Character* c = character();
+    const int level = braced(world);
+    if (!c || level <= 0 || amount < 1.0f || amount >= static_cast<float>(c->current("Max_Health"))) {
+        return hurt(world, amount, bits, attacker);
+    }
+    // Damage is whole points: what is left of one is kept for the next, or a
+    // bite of one point would do nothing at all.
+    const float left = std::floor(amount) * unsoaked_share(level) + unsoaked_rest_;
+    const float points = std::floor(left + 1e-3f);
+    unsoaked_rest_ = std::max(0.0f, left - points);
+    if (points < 1.0f) {
+        if (!dead() && !god) {
+            world.note_struck(id()); // It shows and sounds all the same.
+        }
+        return 0;
+    }
+    return hurt(world, points, bits, attacker);
+}
+
 int Player::hurt(World& world, const DiceDamage& damage, EntityId attacker) {
     Character* c = character();
     if (!c || dead() || god) {
@@ -1447,14 +1472,22 @@ int Player::hurt(World& world, const DiceDamage& damage, EntityId attacker) {
     // The dice's points go on as plain damage (OnTakeDamage_Alive), with the
     // damage's bits. Fortitude shows and sounds before they are rolled,
     // whatever they come to (the soak sounds are for blows soaked whole too).
+    // (OpenBL's: soaked whole by Fortitude a blow does not end a feed; a
+    // blast does.)
+    const bool stands = braced(world) > 0 && !(damage.bits & damage_bits::Blast);
     if (damage.dice > 0) {
         world.note_struck(id());
-        struck_while_feeding(world);
+        if (!stands) {
+            struck_while_feeding(world);
+        }
     }
     const int points =
         static_cast<int>(std::lround(world.change_damage(id(), attacker, static_cast<float>(roll_damage(*c, damage, rng_)), damage.bits)));
     if (points > 0) {
         world.note_damage({id(), static_cast<float>(points), damage.bits, attacker});
+        if (stands) {
+            struck_while_feeding(world);
+        }
     }
     // buddha after the dice (OpenBL's: the original compares the blow's
     // amount as OnTakeDamage has it, before OnTakeDamage_Alive rolls).
@@ -1734,7 +1767,7 @@ void Player::grab_tick(World& world, bool pressed) {
         grab_->held = false; // Broken free: the release plays as the round of the loop ends.
     } else if (world.time() >= grab_->damage_at) {
         grab_->damage_at += r.damage_step;
-        hurt(world, static_cast<float>(r.damage), damage_bits::ClawBite, grab_->zombie);
+        hurt_unsoaked(world, static_cast<float>(r.damage), damage_bits::ClawBite, grab_->zombie);
     }
 }
 

@@ -205,7 +205,7 @@ struct MaterialParams {
     std::array<float, 4> transform2_u{1, 0, 0, 0}; // $texture2transform (UnlitTwoTexture); eyes: the iris's rows.
     std::array<float, 4> transform2_v{0, 1, 0, 0};
     std::array<float, 4> envmap_tint{1, 1, 1, 0};   // $envmaptint (encoded, as authored); w: $envmapcontrast.
-    std::array<float, 4> envmap_tone{1, 4, 0, 0};   // x: $envmapsaturation; y: $detailscale; z: RenderMaterial::envmap_soften;
+    std::array<float, 4> envmap_tone{1, 4, 0, 0};   // x: $envmapsaturation; y: $detailscale; z: RenderMaterial::envmap_soften, or under 0 (color.hlsli's envmap_blur);
                                                     // w: 1 with $nofog.
 };
 static_assert(sizeof(MaterialParams) == 128);

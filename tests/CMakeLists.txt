@@ -162,6 +162,7 @@ add_executable(openbl_tests
     test_staking.cpp
     test_npc_powers.cpp
     test_presence.cpp
+    test_fortitude.cpp
     test_wall_cover.cpp
     test_melee_aim.cpp
     test_melee_weight.cpp

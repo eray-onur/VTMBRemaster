@@ -1233,10 +1233,10 @@ const sim::MeleeWeapon* NpcCombat::weapon(sim::EntityId id) const {
     return it == fighters_.end() ? nullptr : &it->second.weapon;
 }
 
-void NpcCombat::recoil(sim::World& world, NpcActions& actions, sim::EntityId id, float time) {
+bool NpcCombat::recoil(sim::World& world, NpcActions& actions, sim::EntityId id, float time) {
     const auto it = fighters_.find(id);
     if (it == fighters_.end() || !it->second.fighter.current()) {
-        return;
+        return false;
     }
     Fighter& f = it->second;
     if (const MeleeAttack* r = f.moves.reaction(f.fighter.current()->blocked)) {
@@ -1245,6 +1245,7 @@ void NpcCombat::recoil(sim::World& world, NpcActions& actions, sim::EntityId id,
     } else {
         f.fighter.stop();
     }
+    return true;
 }
 
 void NpcCombat::interrupt(sim::EntityId id) {

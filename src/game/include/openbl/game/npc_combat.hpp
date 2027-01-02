@@ -593,7 +593,8 @@ public:
     static constexpr float kThrowPauseMin = 3.0f, kThrowPauseMax = 6.0f; // OpenBL's: between throws.
     // Its blow was blocked: its attack is cut short for the attack's blocked
     // reaction (ACT_BLOCKED_REACTION_LEFT_<weapon>).
-    void recoil(sim::World& world, NpcActions& actions, sim::EntityId id, float time);
+    // False when it was striking nothing.
+    bool recoil(sim::World& world, NpcActions& actions, sim::EntityId id, float time);
     // Struck: its attack under way is cut short (its knockback plays).
     void interrupt(sim::EntityId id);
     // The blows struck at an NPC, landed, dodged or blocked, by anyone, since

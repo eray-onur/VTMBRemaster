@@ -231,6 +231,12 @@ public:
     //   in the shipped files deals). Both have an end, a blow breaks the
     //   trance, and neither comes again for kPresenceRest seconds.
     bool presence_beyond = true;
+    // OpenBL's (part of Alternative Balancing, agreed with the owner on
+    // 2027-01-02; docs/scripting/disciplines.md#fortitude-beyond): what the
+    // player's own Fortitude does besides its soak (Player::braced): it
+    // takes its part of what nothing soaks, and holds the player up. Off:
+    // the original's.
+    bool fortitude_beyond = true;
     static constexpr double kPresenceRoll = 5.0;  // Seconds from one roll to the next.
     static constexpr double kPresenceRest = 5.0;  // After a trance or a fright.
     static constexpr double kTranceLeast = 6.0, kTranceMost = 9.0;

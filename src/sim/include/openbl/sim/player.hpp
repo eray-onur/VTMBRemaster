@@ -349,6 +349,16 @@ public:
     // points taken.
     int hurt(World& world, float amount, int bits, EntityId attacker = kNoEntity);
     int hurt(World& world, const DiceDamage& damage, EntityId attacker = kNoEntity);
+    // Plain damage that nothing has soaked: a fire's, a door's, a zombie's
+    // bite (hurt above is also for blows whose soak is off already). As
+    // hurt, but for Fortitude's part of it (OpenBL's: braced,
+    // sim::unsoaked_share), which one that takes the whole of Max_Health at
+    // once, meant to kill, is let through without.
+    int hurt_unsoaked(World& world, float amount, int bits, EntityId attacker = kNoEntity);
+    // OpenBL's: the level of Fortitude that holds the player up
+    // (DisciplineHits::fortitude_beyond), 0 for none. A blow it soaks to
+    // nothing neither staggers, throws nor ends a feed.
+    int braced(const World& world) const;
     bool dead() const;
     // MakePlayerUnkillable (the tutorial): damage stops short of death.
     bool unkillable = false;
@@ -584,6 +594,7 @@ private:
     void damage_fade(World& world);
     // A blow landed: a feed under way, not on a rat, ends (OnTakeDamage).
     void struck_while_feeding(World& world);
+    float unsoaked_rest_ = 0; // hurt_unsoaked: the part of a point not taken yet.
     bool buddha_spares(float amount); // buddha: true if the blow is to leave one point instead.
     // Footsteps, as vampire.dll's step sound update times and voices them.
     void step_sounds(World& world, const UserCommand& cmd, float dt);

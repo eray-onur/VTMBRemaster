@@ -175,6 +175,14 @@ float damage_filter(const Character& c, DamageKind kind, int bits) {
     return c.damage_filter[std::min<std::size_t>(static_cast<std::size_t>(kind), 2)];
 }
 
+bool fortitude_sheen(const Character& c) {
+    return c.kindred && !dead(c) && c.current("Active_Fortitude") > 0;
+}
+
+float unsoaked_share(int level) {
+    return 1.0f - 0.1f * static_cast<float>(std::clamp(level, 0, 5));
+}
+
 int roll_damage(const Character& target, const DiceDamage& damage, std::mt19937& rng) {
     if (damage.dice <= 0) {
         return 0;
@@ -328,8 +336,8 @@ float blow_points(const Character* attacker, const MeleeWeapon& weapon, bool bre
     return static_cast<float>(breakable && (weapon.damage.bits & damage_bits::Club) ? 2 * points : points);
 }
 
-float throw_chance(float weapon_chance, const Character& attacker, const Character& victim) {
-    const int over = attacker.current("Strength") - victim.current("Stamina");
+float throw_chance(float weapon_chance, const Character& attacker, const Character& victim, int braced) {
+    const int over = attacker.current("Strength") - victim.current("Stamina") - braced;
     return std::clamp((weapon_chance > 0.0f ? weapon_chance : kThrowChance) + kThrowPerPoint * static_cast<float>(over),
                       0.0f, 1.0f);
 }

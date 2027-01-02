@@ -350,7 +350,30 @@ A Blood Shield struck shows the same way: render fx 0x25 for a fifth of a second
 
 Code: `sim::World::note_struck` (called as `Player::hurt` and `World::hurt_npc` begin), `struck_flash`, `struck_flashing`; the program sets the body's material (`render::CharacterRenderer::set_material_override`) or the shield's brighter overlay for as long. Test: `tests/test_damage.cpp`. The program's `--hurt AMOUNT,BITS,SECONDS` hurts the player at a scene time (`--third-person --clan Ventrue --discipline Fortitude,3 --hurt 2,0,2 --capture-at 2.08` shows it).
 
-*Not built:* render fx 0x19, the steady `highlights/Fortitude_character`, which nothing in `vampire.dll` sets ([ORIGINAL_ISSUES.md](../ORIGINAL_ISSUES.md)).
+A blow or a shot soaked whole shows and sounds the same. Until 2027-01-02 the player's did neither.
+
+<a id="fortitudes-sheen"></a>
+### Fortitude's sheen
+
+*OpenBL's look* (agreed with the project's owner on 2027-01-02). The game's files have a steady look for Fortitude that nothing in `vampire.dll` sets: render fx 0x19, `highlights/Fortitude_character` over the whole body ([ORIGINAL_ISSUES.md](../ORIGINAL_ISSUES.md)). OpenBL draws it faintly over every vampire with Fortitude at work, the player in third person and NPCs alike. How strongly is the file's own, from its commented-out `Sine`: from 0.1 to 0.3 and back in two seconds. It comes and goes over 0.4 s. A blow's flash and [Auspex's focus](#auspex-focus) have the body before it; the player has none under Obfuscate's cover, and hunters' Shield of Faith none.
+
+It has nothing to do with Alternative Balancing and no option of its own; [Original Look](../UI.md#original-look) leaves it out. The material names no `$translucent`, so `CharacterRenderer` blends a forced material given an alpha under 1, as Source's shaders do. It reflects the room softly and with a fifth of its colour: as crisp as [Sharp Reflections](../RENDERING.md#cubemaps-drawn-from-the-map) draws it, a diner's red seats lay on the player's back as blotches.
+
+Code: `sim::fortitude_sheen`, `game::fortitude_sheen_alpha`. Test: `tests/test_fortitude.cpp`.
+
+<a id="fortitude-beyond"></a>
+### Fortitude beyond the original
+
+*OpenBL's* (agreed with the project's owner on 2027-01-02), part of the [Alternative Balancing](../UI.md#alternative-balancing) option, which is on by default. Off, all is as above. For **the player's own Fortitude** alone; the soak, its length and its blood are unchanged.
+
+- **It works against everything.** The help text promises that some of every attack is ignored "regardless of the source", but plain damage is soaked by nothing ([damage.md](damage.md#taking-damage)). Fortitude now takes a tenth a level off it, half at level 5: the maps' fires, sparks and gas (`trigger_hurt`), closing doors, things falling on the player, glass run through, a zombie's bite while it holds the player, a burning ghoul's flames, the werewolf running them over.
+  - One that takes the whole of `Max_Health` at once is meant to kill, and does. The maps' fires do at most 90 points at a time; those meant to kill 180 or more.
+  - Damage is in whole points, so what is left of one is kept for the next: a zombie's bites of 1 point at level 5 cost one point every second bite.
+  - Not what a script takes (`vdmg`), nor an enemy's disciplines.
+- **The player stands firm.** A blow, a shot or a thrown thing soaked to nothing does not jerk the player, stagger them or throw them, and one of dice does not end a feed. Of a blow that gets through, each level counts as a point of Stamina against [being thrown](melee.md#a-throw-is-won). How often a blow is soaked to nothing goes by the armour: of a street thug's fists (attack 12), by a simulation of the dice, at Fortitude 5 about one in six with 2 dice of soak, two in three with 4, nearly nine in ten with 6; at Fortitude 1 none, one in six and half. Blasts throw as ever, and so do those whom no guard stops (`game::strikes_through_guards`: the werewolf, the Gargoyle, the Hengeyokai, the Tzimisce's creations, Ming Xiao ...) and bosses, whose blows move the player whatever they do.
+- **Fists break on it.** Somebody bare-handed (`item_w_fists`; not a dog) whose blow is soaked to nothing recoils as from a block, the rest of the combo lost, and can neither dodge nor block for 0.75 s, half as long as after a [timed block](melee.md#a-guard-worth-raising). Not those above whose blows move the player.
+
+Code: `sim::Player::braced`, `hurt_unsoaked`, `sim::unsoaked_share`, `throw_chance`; the program's `soaked_whole`. Tests: `tests/test_fortitude.cpp`, and the fire in `tests/test_damage.cpp`.
 
 ## Obfuscate
 

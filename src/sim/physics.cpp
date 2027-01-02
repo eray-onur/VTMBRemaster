@@ -2724,7 +2724,7 @@ void PhysicsProps::impact_damage(World& world, const std::map<EntityId, std::pai
             continue;
         }
         if (is_player) {
-            player->hurt(world, damage, 1 /* DMG_CRUSH */, by);
+            player->hurt_unsoaked(world, damage, 1 /* DMG_CRUSH */, by);
         } else {
             world.hurt_npc(victim, damage, 1, by);
         }
