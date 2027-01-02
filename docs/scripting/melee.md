@@ -777,7 +777,7 @@ Going in plays the zoom block's `zoom_out` sound and coming back plays `zoom_in`
 - for every conversation ([dialogue.md](../formats/dialogue.md#weapons));
 - while a shop or loot window is open (below).
 
-`togglecamera` (Z) with a gun that has `Scope_Ranges` sends `force_sniper_third_person` (`client.dll` `0x100ff86c`). On the server (`0x100d60c0`) that lets a zoomed scope go back to its first unzoomed range (`0x1023a2a0`), the gun staying out, whichever way the view flips. Nothing else ends it: the camera does not check the fov, so a scope can zoom in third person.
+`togglecamera` (Z) with a gun that has `Scope_Ranges` sends `force_sniper_third_person` (`client.dll` `0x100ff86c`). On the server (`0x100d60c0`) that lets a zoomed scope go back to its first unzoomed range (`0x1023a2a0`), the gun staying out, whichever way the view flips. Nothing else ends it: the camera does not check the fov, so a scope can zoom in third person, where *OpenBL's* picture sways with it as in first ([CAMERA.md](../CAMERA.md#recoil-and-sway-in-third-person)).
 
 A shop's and a loot window's opening sends `inven_holster dontunholster` (`client.dll` `0x1016ef73`, `0x1016f0f5`), and their closing `inven_holster` (`0x1016f302`). The plain inventory sends neither. `inven_holster` (`vampire.dll` `0x100d5f10`) toggles:
 

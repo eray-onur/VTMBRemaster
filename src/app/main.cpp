@@ -2498,6 +2498,9 @@ public:
         if (third_person_.transition() > 0.0f) {
             camera.render_from = app::Camera::Eye{{view.position[0], view.position[1], view.position[2]},
                                                      view.pitch, view.yaw};
+            // The view's punch, as far as it is seen here (OpenBL's: punch_seen_).
+            camera.render_from->pitch += camera.punch_pitch * punch_seen_;
+            camera.render_from->yaw += camera.punch_yaw * punch_seen_;
             // A blow's jolt (OpenBL's: docs/scripting/melee.md#the-weight-of-a-blow):
             // seen, not aimed by.
             camera.render_from->pitch += blow_feel_.pitch();
@@ -2891,6 +2894,16 @@ public:
             settle_zoom(camera);
         }
         camera.punch_pitch = -punch_.pitch(); // Source's pitch is down positive.
+        camera.punch_yaw = punch_.yaw();
+        // *OpenBL's:* seen in third person too, with a gun that aims at the
+        // crosshair, so that its shots land there (view_from, crosshair_line;
+        // docs/CAMERA.md#recoil-and-sway-in-third-person).
+        {
+            const bool seen = gun_has_view(player) &&
+                              (!options_ || options_->third_person_crosshair_aim || shoulder_wanted(player));
+            const float step = third_person_.transition() > 0.0f ? 4.0f * dt : 1.0f;
+            punch_seen_ += std::clamp((seen ? 1.0f : 0.0f) - punch_seen_, -step, step);
+        }
         // The crosshair's IFF (docs/UI.md#crosshair; the player's target
         // info, vampire.dll 0x10174580): a living character it targets is a
         // foe (2) when it hates the player (IRelationType D_HT), a friend
@@ -2920,7 +2933,6 @@ public:
                                                                                          : 3;
             }
         }
-        camera.punch_yaw = punch_.yaw();
         // Bach's holy light (CViewEffects::ApplyShake, client.dll 0x10196990):
         // as it begins the view is turned at once to its fixed direction, an
         // offset kept while it lasts and dropped as it ends.
@@ -12411,7 +12423,7 @@ private:
     sim::EntityId fed_on_ = sim::kNoEntity; // Who the player feeds on (lasting blood's mouth).
     const render::MaterialSystem* blood_materials_of_ = nullptr;
     std::array<const render::RenderMaterial*, game::kBloodPoolVariants> blood_materials_{};
-    std::map<std::string, std::shared_ptr<const formats::MdlFile>> hitbox_models_;
+    mutable std::map<std::string, std::shared_ptr<const formats::MdlFile>> hitbox_models_;
     std::optional<float> ragdoll_clock_;
     // The player's melee weapon (docs/scripting/melee.md#the-players-weapons):
     // its attacks for the body (by its anim_prefix in capitals, or that
@@ -13786,7 +13798,7 @@ private:
         std::cout << "reloaded: " << rounds << "/" << carried << "\n";
     }
     // A model's hitboxes, read once a model.
-    const formats::MdlFile* hitbox_model(const std::string& model) {
+    const formats::MdlFile* hitbox_model(const std::string& model) const {
         const std::string path = formats::normalize_game_path(model);
         auto it = hitbox_models_.find(path);
         if (it == hitbox_models_.end()) {
@@ -13864,7 +13876,7 @@ private:
         if (options_ && !options_->third_person_crosshair_aim && third_person_.shoulder() <= 0.0f) {
             return along;
         }
-        const auto line = crosshair_line(player, camera, sim::contents::Shot);
+        const auto line = crosshair_line(player, camera);
         return line ? line->direction : along;
     }
     // Where a gun's shot starts and which way it goes. *OpenBL's*
@@ -13897,7 +13909,7 @@ private:
             return {eye, aim};
         }
         constexpr float kReach = 8192.0f;
-        const auto covered = crosshair_line(player, camera, sim::contents::Shot);
+        const auto covered = crosshair_line(player, camera);
         const bool at_crosshair = covered && covered->direction == aim;
         const formats::Vec3 at =
             at_crosshair ? covered->at
@@ -13947,35 +13959,44 @@ private:
         }
         return std::nullopt;
     }
-    // What the crosshair covers in third person, traced through `mask`, and
-    // which way it is from the eyes; none where the eyes' own line stands
+    // What the crosshair covers in third person, as a shot meets it
+    // (trace_pellet: past an NPC's limbs, not at their box) or traced
+    // through `mask`, and which way it is from the eyes; none where the
+    // eyes' own line stands
     // (docs/CAMERA.md#aiming-in-third-person).
     struct CrosshairLine {
         formats::Vec3 at, direction;
     };
     std::optional<CrosshairLine> crosshair_line(const sim::Player& player, const app::Camera& camera,
-                                                std::int32_t mask) const {
+                                                std::optional<std::int32_t> mask = std::nullopt) const {
         if (!camera_mode_.third_person() || !player_view_ || third_person_.transition() < 1.0f || feed_blend_ > 0.0f ||
             simulation_->camera_override() || view_cvars_.cam_yaw != 0.0f) {
             return std::nullopt;
         }
-        const float vy = glm::radians(player_view_->yaw + camera.punch_yaw);
-        const float vp = glm::radians(player_view_->pitch + camera.punch_pitch);
+        // As the picture is turned: what the punch does not show does not
+        // turn the shot either.
+        const float vy = glm::radians(player_view_->yaw + camera.punch_yaw * punch_seen_);
+        const float vp = glm::radians(player_view_->pitch + camera.punch_pitch * punch_seen_);
         const formats::Vec3 f{std::cos(vp) * std::cos(vy), std::cos(vp) * std::sin(vy), std::sin(vp)};
         const formats::Vec3 eye = player.eye();
         const formats::Vec3& c = player_view_->position;
         const float in = std::max((eye[0] - c[0]) * f[0] + (eye[1] - c[1]) * f[1] + (eye[2] - c[2]) * f[2], 0.0f);
         const formats::Vec3 from{c[0] + f[0] * in, c[1] + f[1] * in, c[2] + f[2] * in};
         constexpr float kReach = 8192.0f;
-        const sim::Trace t = simulation_->trace(
-            from, {from[0] + f[0] * kReach, from[1] + f[1] * kReach, from[2] + f[2] * kReach}, {0, 0, 0}, {0, 0, 0},
-            mask, player.id());
-        const formats::Vec3 d{t.end[0] - eye[0], t.end[1] - eye[1], t.end[2] - eye[2]};
+        formats::Vec3 at{};
+        if (mask) {
+            at = simulation_->trace(from, {from[0] + f[0] * kReach, from[1] + f[1] * kReach, from[2] + f[2] * kReach},
+                                    {0, 0, 0}, {0, 0, 0}, *mask, player.id()).end;
+        } else {
+            const ShotPellet p = trace_pellet(player, from, f, kReach, true);
+            at = p.at ? *p.at : p.t.fraction < 1.0f ? p.t.end : p.end;
+        }
+        const formats::Vec3 d{at[0] - eye[0], at[1] - eye[1], at[2] - eye[2]};
         const float len = std::hypot(d[0], d[1], d[2]);
         if (len < 1.0f || d[0] * f[0] + d[1] * f[1] + d[2] * f[2] < 0.5f * len) {
             return std::nullopt; // Up against something, or turned more than 60 degrees from the crosshair's line.
         }
-        return CrosshairLine{t.end, {d[0] / len, d[1] / len, d[2] / len}};
+        return CrosshairLine{at, {d[0] / len, d[1] / len, d[2] / len}};
     }
     // *OpenBL's:* over the shoulder (docs/CAMERA.md#over-the-shoulder) with a
     // gun or a throwing weapon readied, while nothing else has the view or
@@ -14631,8 +14652,10 @@ private:
         const auto hit = game::trace_hitboxes(*mdl, *bones, from, to);
         return hit ? std::optional(hit->fraction) : std::nullopt;
     }
+    // `aiming`: only looked along, every frame, so the bodies are read without
+    // waiting for the frame being drawn (Drawn<>::peek).
     ShotPellet trace_pellet(const sim::Player& player, const formats::Vec3& start, const formats::Vec3& dir,
-                            float reach) {
+                            float reach, bool aiming = false) const {
         ShotPellet p;
         p.from = start;
         p.dir = dir;
@@ -14652,7 +14675,9 @@ private:
             if (!p.victim || sim::dead(*p.victim)) {
                 break;
             }
-            const auto bones = characters_ ? characters_->bone_pose(static_cast<std::int32_t>(p.id)) : std::nullopt;
+            const auto bones = !characters_ ? std::nullopt
+                               : aiming     ? characters_.peek()->bone_pose(static_cast<std::int32_t>(p.id))
+                                            : characters_->bone_pose(static_cast<std::int32_t>(p.id));
             const formats::MdlFile* mdl = hitbox_model(std::string(p.e->value("model")));
             if (!bones || !mdl || mdl->hitbox_sets.empty()) {
                 break; // (Not posed yet: its box.)
@@ -15251,6 +15276,9 @@ private:
     // (docs/scripting/melee.md#recoil).
     sim::GunKick gun_kick_;
     sim::ViewPunch punch_;
+    // How much of it the third-person picture is turned by, 0 to 1 (OpenBL's:
+    // all of it with a gun that aims at the crosshair).
+    float punch_seen_ = 0.0f;
     int gun_size_ = 1;
     std::string gun_model_;
     int no_magazine_ = 0; // Without a character to keep them.
