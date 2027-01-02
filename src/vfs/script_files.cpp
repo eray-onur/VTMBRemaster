@@ -102,6 +102,19 @@ ScriptFiles::ScriptFiles(Options options, GameFileSystem* game) : options_(std::
     }
 }
 
+std::string ScriptFiles::game_name(std::string_view path) {
+    std::string start = lower(path.substr(0, kRoot.size()));
+    std::replace(start.begin(), start.end(), '/', '\\');
+    if (start == lower(kRoot)) {
+        if (const auto at = resolve(path)) {
+            if (const std::size_t slash = at->find('/'); slash != std::string::npos) {
+                return at->substr(slash + 1);
+            }
+        }
+    }
+    return std::string(path);
+}
+
 std::optional<std::string> ScriptFiles::resolve(std::string_view path) {
     std::string text = lower(path);
     std::replace(text.begin(), text.end(), '\\', '/');

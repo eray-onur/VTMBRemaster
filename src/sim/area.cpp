@@ -24,8 +24,7 @@ void area_changed(World& world) {
     switch (area_type(world)) {
     case AreaType::Elysium:
         player->request_holster();
-        end_all_disciplines(*c);
-        world.touch();
+        player->end_disciplines(world);
         break;
     case AreaType::Safe:
         end_discipline(*c, "Celerity");

@@ -125,7 +125,7 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [x] Facial flexes: controllers through the flex rules and mesh-flex ramps to GPU vertex offsets; program `--flex`
 - [x] Animation: flex normal offsets (creases shade as faces move)
 - [x] Animation: root motion, flex drivers (expressions, lip-sync), built with Phase 2 ([ANIMATION.md](ANIMATION.md#lip-sync))
-- [x] Free-fly map view on Windows: the cursor held while looking, position, angles and frame rate in the title, **F8** copies the view as `--pos`/`--angles` (and a `--shots` line), **P** pauses the scene clock (in this view only)
+- [x] Free-fly map view on Windows: the cursor held while looking, position, angles and frame rate in the title, **F8** (in this view only) copies the view as `--pos`/`--angles` (and a `--shots` line), **P** pauses the scene clock (in this view only)
 - [ ] The program on Linux (SDL3 and Vulkan, untried)
 - [x] Material proxies at runtime: Sine, LinearRamp, noise, arithmetic chains, AnimatedTexture (base and water normal frames), TextureScroll, TextureTransform, driving the base texture transform, `$color`/`$alpha` and `$selfillumtint` on the world and props; `--time` for fixed-clock renders
 - [x] Material proxies: characters, `UnlitTwoTexture` second layer with `$texture2transform` (TV scanlines), `--sequence` frame captures

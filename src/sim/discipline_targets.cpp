@@ -684,6 +684,16 @@ void DisciplineHits::end_on(World& world, std::string_view power, EntityId targe
     }
 }
 
+void DisciplineHits::end_all_on(World& world, EntityId target) {
+    for (std::size_t i = 0; i < hits_.size();) {
+        if (hits_[i].target == target) {
+            end(world, i, false);
+        } else {
+            ++i;
+        }
+    }
+}
+
 void DisciplineHits::cast_spread(World& world, const formats::DisciplineTarget& power, EntityId from) {
     const Entity* source = world.entity(from);
     if (!source) {

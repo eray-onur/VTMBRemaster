@@ -19,7 +19,7 @@ The Unofficial Patch has 16 maps that are Elysium, the Clan Quest Mod 26.
 
 `0x10170750` runs as the player arrives on a map by a level change (`0x10170958`), and as `SetSafeArea` changes the value (`0x1023ddc9` to `0x1023decf`; setting the value it has does nothing). Code: `sim::area_changed`.
 
-- **Elysium:** the weapon in hand is put away (`SelectItem item_w_unarmed`, `0x101816c0`), and every discipline in force ends (`0x10147a60`). It also ends what others' disciplines have done to the player (`0x101e3c80`); OpenBL does not.
+- **Elysium:** the weapon in hand is put away (`SelectItem item_w_unarmed`, `0x101816c0`), and every discipline in force ends (`0x10147a60`). It also ends what targeted powers have put on the player (`0x101e3c80`), their own Blood Shield and what others have cast on them.
 - **Safe:** Celerity and Protean end (`0x10147a30` with 3 and 11, their places in `stats.txt`). The weapon stays.
 - **Combat:** nothing.
 

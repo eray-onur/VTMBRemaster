@@ -1090,6 +1090,21 @@ TEST_CASE("Discipline targets integration: Blood Shield takes half of each damag
     CHECK(me.health_buffer_block_percent == 0);
     // Without it, damage goes on whole.
     CHECK(player.hurt(w, 4.0f, 0) == 4);
+    // The end of every discipline (F8; 0x10147a60) ends it with its buffer
+    // left, beside those in force, and leaves others' powers alone.
+    me.set("BloodPool", 10);
+    me.set("Celerity", 2);
+    REQUIRE(hits.cast_on_self(w, "Thaumaturgy_Bloodshield", player.id()));
+    REQUIRE(sim::begin_discipline(me, "Celerity", 2));
+    const auto npc = w.ids_of<sim::Npc>();
+    REQUIRE_FALSE(npc.empty());
+    const bool other = hits.cast_on(w, "Thaumaturgy_Bloodshield", npc.front(), npc.front());
+    player.end_disciplines(w);
+    CHECK(hits.on(player.id()) == nullptr);
+    CHECK(me.current("HealthBuffer") == 0);
+    CHECK(me.fx("Fx_Bloodshield") == 0);
+    CHECK(me.current("Active_Celerity") == 0);
+    CHECK((hits.on(npc.front()) != nullptr) == other);
 }
 
 TEST_CASE("Discipline targets integration: Purge's damage lands on its callback, the event 4020") {

@@ -55,6 +55,10 @@ public:
     // `path` as FOLDER/REST, its parts in lower case ("" is the working
     // folder); nullopt if it leads anywhere else or cannot be a file's name.
     static std::optional<std::string> resolve(std::string_view path);
+    // A file's name for the game to read by: a full path into one of the
+    // folders ("C:\\Game\\CQU\\vdata\\signs\\ach.txt", from nt.getcwd()) as the
+    // game's own ("vdata/signs/ach.txt"); any other as it is.
+    static std::string game_name(std::string_view path);
 
     enum class Error { None, NotFound, Denied, Exists, NotEmpty, IsFolder, NotFolder, TooLarge, Failed };
     struct Info {

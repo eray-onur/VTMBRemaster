@@ -18,7 +18,7 @@ While reading one, the player is *using* it, as `vampire.dll`'s player uses an e
 Inputs and outputs:
 - **OpenWindow** (`0x102126c0`) acts on the activator's player, else the local player. It stops what that player was using, then begins this sign's use: `OnUseBegin`, then the window opens over `fade_in`.
 - **CloseWindow** (`0x10212790`) ends the use, but only if the player is reading this sign.
-- **ChangeFile** (`0x10212680`) names another file.
+- **ChangeFile** (`0x10212680`) names another file, by its name in the game or by a full path into the game's or a mod's folder, as a script that writes the file itself has it (`vfs::ScriptFiles::game_name`; Clan Quest Mod Upgraded's achievements).
 - **End of use** (`0x10212d70`, `0x10212a30`): `OnUseEnd`, then the window fades out over `fade_out`. Without spawnflag 4 the sign is then removed (`UTIL_Remove`), so it is read once.
 
 `OnUseBegin` and `OnUseEnd` are the base entity's outputs (datadesc at `0x100a3fc0`). The sign's begin and end call the base's (`0x1000d39b`, `0x10004444`) before their own. That those base calls are what fire the outputs is read from that order, not traced further.

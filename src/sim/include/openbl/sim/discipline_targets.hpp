@@ -176,6 +176,9 @@ public:
     // Ends `target`'s hit of `power`, as it would end on its own (its
     // OnEnd); SetBloodShieldDiscipline 0 (0x101e3af0).
     void end_on(World& world, std::string_view power, EntityId target);
+    // Ends every power's hit on `target` so, its own (Blood Shield) and
+    // others' (0x101e3c80).
+    void end_all_on(World& world, EntityId target);
     // Blood Boil's end on its victim (TASK_DIE_EXPLODE_GIB, vampire.dll
     // 0x102abb89; docs/scripting/disciplines.md#blood-boil): it bursts
     // unless it is a boss (BloodExplode, 0x1033d4b0: it casts

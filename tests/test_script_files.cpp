@@ -253,3 +253,13 @@ TEST_CASE("Python host: scripts use files as the mods do") {
     CHECK(raised("open('C:\\\\Windows\\\\win.ini')").starts_with("IOError [Errno 13]"));
     CHECK(raised("__builtin__.open('C:\\\\Windows\\\\win.ini')").starts_with("IOError [Errno 13]"));
 }
+
+TEST_CASE("Script files: a full path names a file of the game's") {
+    using vfs::ScriptFiles;
+    // As Clan Quest Mod Upgraded's achievements give their page to a sign.
+    CHECK(ScriptFiles::game_name("C:\\Game\\CQU\\vdata\\signs\\ach17.25.txt") == "vdata/signs/ach17.25.txt");
+    CHECK(ScriptFiles::game_name("c:/game/cqu/vdata/signs/a.txt") == "vdata/signs/a.txt");
+    CHECK(ScriptFiles::game_name("vdata/signs/a.txt") == "vdata/signs/a.txt");
+    CHECK(ScriptFiles::game_name("C:\\Game") == "C:\\Game");
+    CHECK(ScriptFiles::game_name("C:\\Games\\a.txt") == "C:\\Games\\a.txt");
+}

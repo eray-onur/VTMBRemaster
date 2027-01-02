@@ -358,6 +358,10 @@ public:
     // sim::unsoaked_share), which one that takes the whole of Max_Health at
     // once, meant to kill, is let through without.
     int hurt_unsoaked(World& world, float amount, int bits, EntityId attacker = kNoEntity);
+    // The end of every discipline on the player (0x10147a60): those in force
+    // (end_all_disciplines) and the powers' hits, Blood Shield's too. F8's
+    // (vdiscipline_endall), Elysium's and the maps' and scripts' inputs'.
+    void end_disciplines(World& world);
     // OpenBL's: the level of Fortitude that holds the player up
     // (DisciplineHits::fortitude_beyond), 0 for none. A blow it soaks to
     // nothing neither staggers, throws nor ends a feed.

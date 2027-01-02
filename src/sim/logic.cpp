@@ -374,9 +374,8 @@ public:
             // (0x10147a60). Now ends a frenzy and a wolf's form too, and with
             // them the controller NPC (0x1016bd50); OpenBL has neither form
             // to end, and takes the controller away.
-            if (Character* c = player ? player->character() : nullptr) {
-                end_all_disciplines(*c);
-                world.touch();
+            if (player) {
+                player->end_disciplines(world);
             }
             if (iequals(name, "RemoveDisciplinesNow")) {
                 world.remove_player_controller();

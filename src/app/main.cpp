@@ -4165,8 +4165,8 @@ public:
         }
         // Disciplines, as the original: the mouse wheel selects the next or
         // previous power or discipline, the right button uses it (MOUSE2,
-        // vdiscipline_last), F8 ends them all (vdiscipline_endall). The left
-        // button is for attacking.
+        // vdiscipline_last). The left button is for attacking. (F8,
+        // vdiscipline_endall: a console command, whoever holds the player.)
         if (sim::Character* c = player.character()) {
             const bool next = command_pressed(input, "invnext"), previous = command_pressed(input, "invprev");
             if ((next || previous) && !menu_wheel && weapon_side_) {
@@ -4238,9 +4238,6 @@ public:
                     }
                 }
                 insight_.update(focus, game::insight_intensity(c->current("Active_Auspex")), dt);
-            }
-            if (command_pressed(input, "vdiscipline_endall")) {
-                sim::end_all_disciplines(*c);
             }
         }
         if (command_pressed(input, "+use") && stealth_target_ != sim::kNoEntity && !stealth_kill_.active() && !menu_click) {
@@ -20824,7 +20821,7 @@ int run(const Options& given, Display& kept, Run& state) {
                                 [&, down](const game::Console::Args&) { held_commands.erase(down); });
         }
         for (const char* name : {"holster", "dropitem", "lastinv", "togglecamera", "invnext", "invprev",
-                                 "vdiscipline_endall", "slot1", "slot2", "slot3", "slot4", "slot5", "slot6",
+                                 "slot1", "slot2", "slot3", "slot4", "slot5", "slot6",
                                  "toggleuiside", "cancelselect", "showhotkeys", "dlghist",
                                  "dlgscrlup", "dlgscrldn", "+chareditor", "+questlog"}) {
             polled_commands.insert(name);
@@ -20832,6 +20829,15 @@ int run(const Options& given, Display& kept, Run& state) {
                 pressed_commands.push_back(command);
             });
         }
+        // F8: ends the player's disciplines and what others' have done to
+        // them (vampire.dll 0x100db250). The original's asks nothing of what
+        // the player is doing, so it works at once, from a script in a
+        // conversation too, and while a scene or a map's camera holds them.
+        console.add_command("vdiscipline_endall", "", [&](const game::Console::Args&) {
+            if (session && session->world().player() && session->world().player()->character()) {
+                session->world().player()->end_disciplines(session->world());
+            }
+        });
         if (game::kWallCover) { // OpenBL's (docs/scripting/wall_cover.md).
             polled_commands.insert("takecover");
             console.add_command("takecover", "Takes cover at the end of a wall, a gun in hand, or leaves it.",
@@ -21530,10 +21536,14 @@ int run(const Options& given, Display& kept, Run& state) {
                     console.execute(line, game::Console::Source::Script);
                 }
             }
-            const bool in_play = session && scene && !menu_open && !creating && !paused() && !sheet_open &&
+            const bool in_game = session && scene && !menu_open && !creating && !sheet_open &&
                                  !inventory_open && !session->dialogue() && !terminal && !player_dead() &&
                                  !(travel_map && travel_map->is_open()) && !(hotkeys_window && hotkeys_window->is_open());
-            if (in_play) {
+            const bool in_play = in_game && !paused();
+            // (Under a sign that pauses the game too: the original's takes
+            // the left click alone, client.dll 0x10061450. Clan Quest Mod
+            // Upgraded's achievements turn their page so.)
+            if (in_play || (in_game && (key_paused || sign_paused))) {
                 const std::vector<std::string> keys = held_input.pressed_names();
                 for (const std::string& key : keys) {
                     const std::string command = bindings.command(key);
@@ -21541,6 +21551,9 @@ int run(const Options& given, Display& kept, Run& state) {
                     if (args.empty() || (polled_commands.contains(command) && !control_aliased(command)) ||
                         !console.takes(args[0])) {
                         continue;
+                    }
+                    if (key_paused && args[0] != "pause") {
+                        continue; // Paused by the key: only the key that lets the game go on.
                     }
                     if (command.front() == '+') {
                         key_releases[key] = "-" + command.substr(1);
@@ -22215,7 +22228,7 @@ int run(const Options& given, Display& kept, Run& state) {
                 for (sim::World::SignRequest& r : world.take_sign_requests()) {
                     if (r.show) {
                         ui::SignData data;
-                        if (const auto bytes = gfs->read(formats::normalize_game_path(r.file))) {
+                        if (const auto bytes = gfs->read(formats::normalize_game_path(vfs::ScriptFiles::game_name(r.file)))) {
                             data = ui::SignData::parse(formats::parse_keyvalues(
                                 std::string_view(reinterpret_cast<const char*>(bytes->data()), bytes->size()),
                                 {.escaped_quotes = true}));
@@ -23860,7 +23873,8 @@ int run(const Options& given, Display& kept, Run& state) {
                     write_save(user_saves / "autosave.oblsave", "Autosave");
                 }
             }
-            if (input.pressed(platform::Key::F8)) {
+            // (Flying about a map only: the player's F8 is vdiscipline_endall.)
+            if (input.pressed(platform::Key::F8) && !scene->walking()) {
                 char args[128];
                 std::snprintf(args, sizeof(args), "--pos %.2f %.2f %.2f --angles %.2f %.2f", camera.position.x,
                               camera.position.y, camera.position.z, camera.pitch, camera.yaw);

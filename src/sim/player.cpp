@@ -1442,6 +1442,14 @@ int Player::hurt(World& world, float amount, int bits, EntityId attacker) {
     return taken;
 }
 
+void Player::end_disciplines(World& world) {
+    if (Character* c = character()) {
+        end_all_disciplines(*c);
+        world.discipline_hits().end_all_on(world, id());
+        world.touch();
+    }
+}
+
 int Player::braced(const World& world) const {
     const Character* c = character();
     return c && world.discipline_hits().fortitude_beyond ? std::max(0, c->current("Active_Fortitude")) : 0;
@@ -2174,8 +2182,7 @@ bool Player::input(World& world, std::string_view name, std::string_view paramet
         // (events_player's input, sent to the player by scripts).
         // pc.ClearActiveDisciplines() (InputClearActiveDisciplines,
         // 0x1033d8a0) calls the same 0x10147a60 (sp_soc_4's logic_auto).
-        end_all_disciplines(*c);
-        world.touch();
+        end_disciplines(world);
         return true;
     }
     const int amount = std::atoi(std::string(parameter).c_str());
