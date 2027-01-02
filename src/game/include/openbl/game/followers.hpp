@@ -6,6 +6,7 @@
 // first thing an idle NPC looks at, before patrols and interesting places):
 // too near, it backs away; beyond its type's walk distance it walks to the
 // boss, beyond the run distance it runs; else it waits, facing the boss.
+// Where it has no way to them, it goes the way they went (OpenBL's).
 
 #include "openbl/game/nav.hpp"
 #include "openbl/game/npc_actions.hpp"
@@ -13,6 +14,7 @@
 #include "openbl/game/npc_walk.hpp"
 #include "openbl/sim/world.hpp"
 
+#include <deque>
 #include <functional>
 #include <map>
 #include <optional>
@@ -52,7 +54,22 @@ private:
         float until = 0;
         NpcWalk walk;
         formats::Vec3 goal{};
+        // *OpenBL's:* where its boss has gone, a step every kTrailStep
+        // units, for where neither a straight line nor the graph leads to
+        // them: it goes the way they went, from the newest step it can
+        // walk straight to (follow_trail).
+        std::deque<formats::Vec3> trail;
+        bool on_trail = false;
+        NpcWalk step;
+        float look = 0; // When it looks for a way of its own again.
+        // Pressing on over rough ground: the nearest it came to the step
+        // it heads for, since when it came no nearer, how many it gave up.
+        float nearest = 1e9f, held = 0;
+        int lost = 0;
     };
+    void keep_trail(Follower& f, const sim::Entity& boss, const formats::Vec3& at) const;
+    std::optional<bool> follow_trail(sim::World& world, NpcActions& actions, sim::Entity& e, Follower& f,
+                                     const formats::Vec3& boss, std::string_view activity, float time, float dt);
     void choose(sim::World& world, sim::Entity& e, Follower& f, const formats::Vec3& boss,
                 const sim::FollowerType& type, float time, std::mt19937& rng);
 

@@ -159,7 +159,9 @@ A `hud_timer` (`CHudTimer`, `vampire.dll` `0x1012cfd0`) is a clock maps put on t
 
 `sp_observatory_2`'s countdown is hidden 5 s after it runs out (the map's `tram_timer_complete`, which only the crush triggered: OpenBL wires the timer's end to it, [ORIGINAL_ISSUES.md](ORIGINAL_ISSUES.md)), so the clock fades out from 00:00:00 instead of staying up until the level changes.
 
-Code: `HudTimer` in `src/sim/logic.cpp`, `sim::hud_timers`, `ui::Hud::draw_timers`. Test: `tests/test_observatory.cpp`.
+**From one map to the next:** scripts read a timer's `remaining_time` and set its `count_time`, two fields of its table (`0x105739b8`). `leopold.py` carries the Society's escape over so: `storeTimer` keeps `get_out`'s time left in `G.Society_Countdown` as the player leaves `sp_soc_4`, and `sp_soc_3` starts its `escape_timer` with it. Until 2027-01-02 OpenBL had neither field for scripts, `storeTimer` failed, and the second map knew of no explosion (the owner's report). Code: `Entity::script_field` and `set_script_field`.
+
+Code: `HudTimer` in `src/sim/logic.cpp`, `sim::hud_timers`, `ui::Hud::draw_timers`. Tests: `tests/test_observatory.cpp`, `tests/test_script.cpp`.
 
 ### Damage floaters
 

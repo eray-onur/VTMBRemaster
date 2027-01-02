@@ -119,6 +119,86 @@ TEST_CASE("Followers: Ash follows the player through the sewer, and backs away w
     CHECK(distance(w.entity(ash)->position(), player.feet()) > 64.0f);
 }
 
+TEST_CASE("Followers: where no way is known, Johansen goes the way the player went") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    game::Session session(fs, {});
+    session.start("sp_soc_4");
+    sim::World& w = session.world();
+    sim::Player& player = *w.player();
+    const auto graph = game::NavGraph::load(fs, "sp_soc_4");
+    REQUIRE(graph);
+    const sim::EntityId man = w.find_by_name("Johansen").at(0);
+    // The map's graph has no link through the door of the rooms he is held in.
+    const formats::Vec3 cavern{-4991.0f, 2633.0f, -187.0f};
+    REQUIRE(graph->path(w, man, w.entity(man)->position(), cavern).empty());
+    w.queue_input("Bach", "Kill", "", 0, sim::kNoEntity, sim::kNoEntity); // He stands at the head of the stairs.
+    w.queue_input("trigger_start_cine", "Kill", "", 0, sim::kNoEntity, sim::kNoEntity); // Not the map's opening scene.
+    w.queue_input("bachdoor", "Unlock", "", 0, sim::kNoEntity, sim::kNoEntity);
+    w.call_input(man, "SetFollowerBoss", "!player", sim::kNoEntity, sim::kNoEntity);
+
+    game::NpcActions actions(fs);
+    game::Followers followers;
+    followers.reset(&*graph);
+    std::mt19937 rng(1);
+    float t = 0;
+    const auto frame = [&] {
+        t += 0.05f;
+        w.advance(0.05);
+        player.move(w, {}, 0.05f);
+        followers.update(w, actions, t, 0.05f, rng, [](sim::EntityId) { return game::NpcOwner::Idle; });
+        actions.update(w, t);
+    };
+    // The player out of the rooms, along the ledge and down the stairs to
+    // the cavern, faster than he runs. (They open the door and wait for it.)
+    const std::vector<formats::Vec3> way{{-4787, 3800, 326}, {-4816, 3701, 326},  {-4918, 3704, 326}, {-5026, 3611, 326},
+                                         {-5028, 3495, 326}, {-4890, 3475, 326},  {-4850, 3453, 322}, {-4739, 3453, 275},
+                                         {-4626, 3453, 200}, {-4496, 3453, 142},  {-4497, 3385, 142}, {-4615, 3380, 90},
+                                         {-4705, 3383, 42},  {-4870, 3386, -62},  {-4871, 3299, -85}, {-4870, 3221, -140},
+                                         {-4870, 3100, -187}, {-4991, 2885, -187}, cavern};
+    formats::Vec3 at = way[0];
+    for (std::size_t k = 1; k < way.size(); ++k) {
+        const float length = distance(at, way[k]);
+        for (float gone = 0; gone < length; gone += 20.0f) {
+            const float f = gone / length;
+            formats::Vec3 p;
+            for (int i = 0; i < 3; ++i) {
+                p[i] = at[i] + (way[k][i] - at[i]) * f;
+            }
+            // (Onto the floor there, a step above the line at most.)
+            const sim::Trace down = w.trace({p[0], p[1], p[2] + 40}, {p[0], p[1], p[2] - 60}, {-16, -16, 0}, {16, 16, 0},
+                                            sim::contents::Solid | sim::contents::PlayerClip, player.id());
+            INFO("to ", p[0], " ", p[1], " ", p[2], ", floor ", down.end[2]);
+            REQUIRE(player.teleport(w, {p[0], p[1], down.end[2] + 1.0f}));
+            frame();
+        }
+        at = way[k];
+        if (k == 4) {
+            CHECK(w.entity(w.find_by_name("bachdoor").at(0))->open_for(w, player.id()));
+            for (int i = 0; i < 30; ++i) {
+                frame();
+            }
+        }
+    }
+    INFO("the player at ", player.feet()[0], " ", player.feet()[1], " ", player.feet()[2], " after ", t, " s");
+    REQUIRE(distance(player.feet(), cavern) < 60.0f);
+    while (t < 60.0f && distance(w.entity(man)->position(), player.feet()) > 130.0f) {
+        frame();
+    }
+    const formats::Vec3 now = w.entity(man)->position();
+    INFO("he is at ", now[0], " ", now[1], " ", now[2]);
+    CHECK(distance(now, player.feet()) <= 130.0f);
+    CHECK(t < 30.0f);
+    bool said = false;
+    for (const std::string& line : followers.take_log()) {
+        said |= line == "Johansen goes the way its boss went";
+    }
+    CHECK(said);
+}
+
 TEST_CASE("Followers: a possessed NPC and its boss's enemy fight each other") {
     const auto dir = test::game_dir();
     if (!dir) {

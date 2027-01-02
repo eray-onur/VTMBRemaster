@@ -77,6 +77,8 @@ MeleeMoves MeleeMoves::load(const vfs::GameFileSystem& files, const std::string&
     // Depth first through the includes, the first sequence of a label
     // counting (as the model's own sequences come first).
     std::vector<std::string> stack{model}, seen;
+    // The sequences that are none of these by their activity, by label.
+    std::vector<std::pair<std::shared_ptr<const formats::MdlFile>, std::size_t>> others;
     while (!stack.empty() && seen.size() < 64) {
         const std::string path = stack.back();
         stack.pop_back();
@@ -111,6 +113,7 @@ MeleeMoves MeleeMoves::load(const vfs::GameFileSystem& files, const std::string&
             const bool asked =
                 std::any_of(also.begin(), also.end(), [&](std::string_view a) { return formats::iequals(act, a); });
             if (!on_ground && !in_air && !step && !asked) {
+                others.emplace_back(file, i);
                 continue;
             }
             moves.all_.push_back(make_attack(file, i));
@@ -122,6 +125,21 @@ MeleeMoves MeleeMoves::load(const vfs::GameFileSystem& files, const std::string&
         }
         for (auto it = file->include_models.rbegin(); it != file->include_models.rend(); ++it) {
             stack.push_back(*it);
+        }
+    }
+    // A combo's next attack is named by its label, whatever its activity:
+    // the Unofficial Patch's claws (claws_chain_left2_attack_far) have none
+    // on all but each chain's first. (By index: a step adds its own next.)
+    for (std::size_t k = 0; k < moves.all_.size(); ++k) {
+        const std::string next = moves.all_[k].next;
+        if (next.empty() || moves.find(next)) {
+            continue;
+        }
+        const auto step = std::find_if(others.begin(), others.end(), [&](const auto& o) {
+            return formats::iequals(o.first->sequences[o.second].label, next);
+        });
+        if (step != others.end()) {
+            moves.all_.push_back(make_attack(step->first, step->second));
         }
     }
     return moves;

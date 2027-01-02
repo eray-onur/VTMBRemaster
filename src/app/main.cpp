@@ -18078,6 +18078,8 @@ int run(const Options& given, Display& kept, Run& state) {
     }
     const bool window_kept = kept.window != nullptr; // From the run before, as its settings left it.
     if (!kept.window) {
+        // (One folder whatever --user-dir says: the shaders are the same.)
+        platform::keep_shaders_in(platform::user_data_dir() / "cache" / "shaders");
         kept.window = std::make_unique<platform::Window>(platform::WindowDesc{"VTMBRemastered", options.width, options.height});
     }
     platform::Window& window = *kept.window;

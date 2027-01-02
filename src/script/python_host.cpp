@@ -1208,6 +1208,9 @@ PyObject* entity_getattr(PyObject* self, char* name) {
             return PyInt_FromLong(*c->field(name)); // An NPC's too is what it has left.
         }
     }
+    if (const auto v = e->script_field(name)) {
+        return PyFloat_FromDouble(*v);
+    }
     if (has_value(*e, name)) {
         return to_python(e->value(name));
     }
@@ -1280,6 +1283,14 @@ int entity_setattr(PyObject* self, char* name, PyObject* value) {
             return -1;
         }
         c->set_field(name, static_cast<int>(v));
+        return 0;
+    }
+    if (e->script_field(name)) {
+        const double v = PyFloat_AsDouble(value);
+        if (PyErr_Occurred()) {
+            return -1;
+        }
+        e->set_script_field(name, static_cast<float>(v));
         return 0;
     }
     const auto text = to_text(value);

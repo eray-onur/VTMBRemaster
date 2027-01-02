@@ -4,6 +4,7 @@
 
 #include <SDL3/SDL.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
@@ -197,6 +198,36 @@ bool start_program(const std::filesystem::path& program, const std::vector<std::
     }
     SDL_DestroyProcess(process); // The handle; the program runs on.
     return true;
+}
+
+bool keep_shaders_in(const std::filesystem::path& dir, std::uintmax_t most) {
+#ifdef _WIN32
+    constexpr const wchar_t* kVariable = L"__GL_SHADER_DISK_CACHE_PATH"; // NVIDIA's, for Vulkan too.
+    const std::wstring& path = dir.native();
+    if (path.empty() || GetEnvironmentVariableW(kVariable, nullptr, 0) != 0 ||
+        std::any_of(path.begin(), path.end(), [](wchar_t c) { return c > 126; })) {
+        return false;
+    }
+    std::error_code ec;
+    std::uintmax_t size = 0;
+    for (auto it = std::filesystem::recursive_directory_iterator(dir, ec);
+         !ec && it != std::filesystem::recursive_directory_iterator(); it.increment(ec)) {
+        std::error_code gone;
+        if (it->is_regular_file(gone)) {
+            const std::uintmax_t bytes = it->file_size(gone);
+            size += gone ? 0 : bytes;
+        }
+    }
+    if (size > most) {
+        std::filesystem::remove_all(dir, ec); // (What another game running holds open stays.)
+    }
+    std::filesystem::create_directories(dir, ec);
+    return std::filesystem::is_directory(dir, ec) && SetEnvironmentVariableW(kVariable, path.c_str()) != 0;
+#else
+    (void)dir;
+    (void)most;
+    return false;
+#endif
 }
 
 std::filesystem::path program_dir() {

@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
 #include <map>
 
 using namespace openbl;
@@ -306,6 +307,36 @@ TEST_CASE("Melee integration: the claws' attacks, and how far an attack's motion
     CHECK(med->travel == doctest::Approx(100.78f).epsilon(0.001));
     CHECK(far->travel == doctest::Approx(226.85f).epsilon(0.001));
     CHECK(far->range[0] == doctest::Approx(210.26f).epsilon(0.001));
+
+    // The Unofficial Patch's own claws, where it is installed: a chain for
+    // each way walked, whose later steps have no activity of their own.
+    if (std::filesystem::is_directory(std::filesystem::path(*dir) / "Unofficial_Patch")) {
+        const vfs::GameFileSystem patched(*dir, {"unofficial_patch"});
+        const game::MeleeMoves chains = game::MeleeMoves::load(patched, body, "CLAWS");
+        const auto chain = [&](std::uint32_t held) {
+            std::string out;
+            for (const game::MeleeAttack* a = chains.choose(held, false); a; a = chains.find(a->next)) {
+                CHECK_FALSE(a->hits.empty());
+                out += a->label + " ";
+                if (a->next.empty()) {
+                    break;
+                }
+            }
+            return out;
+        };
+        CHECK(chain(0) == "claws_chain_still_pi4_1_med_right claws_chain_still_pi4_2_far_left "
+                          "claws_chain_still_pi4_3_far claws_chain_still_pi4_4_med ");
+        CHECK(chain(buttons::MoveLeft) ==
+              "claws_chain_left1_attack_med claws_chain_left2_attack_far claws_chain_left3_heavy_fast30 ");
+        CHECK(chain(buttons::MoveRight) == "claws_chain_right1_attack_med_right claws_chain_right2_attack_far_left "
+                                           "claws_chain_right3_heavy_fast30 ");
+        CHECK(chain(buttons::Forward) == "claws_chain_forward1_attack_far_left claws_chain_forward2_attack_far "
+                                         "claws_chain_forward3_heavy_fast30 ");
+        CHECK(chain(buttons::Back) == "claws_chain_back_jump claws_chain_back_heavy_fast30 ");
+        CHECK(chain(buttons::Forward | buttons::MoveLeft) ==
+              "claws_diagonal_left_forward1_attack_med claws_diagonal_left_forward2_attack_far "
+              "claws_diagonal_left_forward3_heavy_fast30 ");
+    }
 
     // The motion between two moments, facing +y: the whole of the leap is
     // its travel; its first two frames (the first movement piece, 88.8

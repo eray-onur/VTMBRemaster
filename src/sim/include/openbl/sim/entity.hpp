@@ -64,6 +64,11 @@ public:
     const formats::BspEntityPairs& keyvalues() const { return keyvalues_; }
     // Sets a keyvalue (its last value if it has several); "targetname" renames.
     void set_value(std::string_view key, std::string value);
+    // A field of the class that lives apart from its keyvalue, as scripts
+    // read and set it (the datadesc's, which the original's entities give
+    // Python): none when the name is no such field.
+    virtual std::optional<float> script_field(std::string_view) const { return std::nullopt; }
+    virtual bool set_script_field(std::string_view, float) { return false; }
 
     // Hidden entities are not drawn ("StartHidden", ScriptHide / ScriptUnhide).
     bool hidden() const { return hidden_; }

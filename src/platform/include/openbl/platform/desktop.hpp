@@ -4,6 +4,7 @@
 // installed, and telling the user something without a window or a console.
 
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -44,6 +45,16 @@ std::optional<std::filesystem::path> pick_folder(const std::string& title, const
 // the picker calls `kind`.
 std::optional<std::filesystem::path> pick_file(const std::string& title, const std::string& kind, const std::string& endings,
                                                const Window* window = nullptr);
+
+// Has the graphics driver keep the shaders it compiles in `dir`, a folder of
+// the program's own, where it can be told (NVIDIA's); before the window and
+// the device are made. The folder all programs share holds 1 GiB, and full
+// it kept nothing new: every start compiled for 20 s to 3 minutes
+// (docs/ARCHITECTURE.md decision 9). Past `most` bytes it is emptied first:
+// shaders of older versions are never thrown out. Nothing is done where the
+// user has chosen a folder (the variable is set already), or for a path not
+// in plain ASCII, which the driver may not find. True if it was told.
+bool keep_shaders_in(const std::filesystem::path& dir, std::uintmax_t most = 256u << 20);
 
 // Starts a program and leaves it running by itself. False if it could not be.
 bool start_program(const std::filesystem::path& program, const std::vector<std::string>& arguments);

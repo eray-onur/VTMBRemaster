@@ -423,7 +423,9 @@ public:
 // and stops. It starts paused and hidden, and at 0 (the constructor reads
 // count_time before the keys come), so a StartTimer before any restart
 // completes at once. sp_observatory_2's cable car, the cemetery, the
-// warehouse, the Society of Leopold, the Shrek hub.
+// warehouse, the Society of Leopold, the Shrek hub. A script reads
+// remaining_time and sets count_time (the datadesc at 0x105739b8):
+// leopold.py carries the seconds left from sp_soc_4 to sp_soc_3.
 class HudTimer final : public Entity {
 public:
     HudTimer(EntityId id, formats::BspEntityPairs kv) : Entity(id, std::move(kv)) {
@@ -464,6 +466,22 @@ public:
         }
         set_next_think(world.time() + kTick);
     }
+    std::optional<float> script_field(std::string_view name) const override {
+        if (iequals(name, "remaining_time")) {
+            return remaining_;
+        }
+        return iequals(name, "count_time") ? std::optional(count_time_) : std::nullopt;
+    }
+    bool set_script_field(std::string_view name, float value) override {
+        if (iequals(name, "remaining_time")) {
+            remaining_ = value;
+        } else if (iequals(name, "count_time")) {
+            count_time_ = value;
+        } else {
+            return false;
+        }
+        return true;
+    }
     bool shown() const { return shown_ && !removed(); }
     float elapsed() const { return count_time_ - remaining_; }
     // What it reads: the time gone by (count_type 1) or the time left.
@@ -474,12 +492,16 @@ public:
     void save_state(formats::KvNode& out) const override {
         Entity::save_state(out);
         formats::add_number(out, "remaining", remaining_);
+        formats::add_number(out, "count_time", count_time_);
         formats::add_value(out, "running", running_ ? "1" : "0");
         formats::add_value(out, "shown", shown_ ? "1" : "0");
     }
     void load_state(World& world, const formats::KvNode& in) override {
         Entity::load_state(world, in);
         remaining_ = static_cast<float>(formats::number_of(in, "remaining"));
+        if (!formats::value_of(in, "count_time").empty()) { // Not in saves before 2027-01-02.
+            count_time_ = static_cast<float>(formats::number_of(in, "count_time"));
+        }
         shown_ = formats::value_of(in, "shown") == "1";
         running_ = false;
         if (formats::value_of(in, "running") == "1") {

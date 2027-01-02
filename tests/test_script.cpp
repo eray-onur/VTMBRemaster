@@ -447,6 +447,51 @@ TEST_CASE("Python host: scripts remodel, move and turn entities") {
 // StartBarter(stage, restrict_flags, vendor_state) (vampire.dll 0x101993c0
 // into SyncVendorInventory, 0x10323cc0): Larry's dialogue passes
 // G.Larry_Special third, the vendor state that sells his MAC-10.
+TEST_CASE("Python host: a hud_timer's time left is read and its length set, as the Society's escape does") {
+    Files files;
+    files.files["python/vamputil.py"] = "import __main__\nFind = __main__.FindEntityByName\n";
+    files.files["python/testmap/testmap.py"] = "from __main__ import *\n"
+                                               "def storeTimer():\n"
+                                               "    timer = Find('get_out')\n"
+                                               "    G.Society_Countdown = timer.remaining_time\n"
+                                               "def setupEscapeTimer():\n"
+                                               "    timer = Find('escape_timer')\n"
+                                               "    timer.count_time = G.Society_Countdown\n"
+                                               "    timer.RestartTimer()\n"
+                                               "    timer.StartTimer()\n"
+                                               "    timer.Show()\n";
+    std::string out;
+    PythonHost host(files.reader(), [&](std::string_view text) { out += text; });
+    const auto bsp = map_from(R"(
+{ "classname" "worldspawn" "levelscript" "testmap" }
+{ "classname" "hud_timer" "targetname" "get_out" "count_time" "60" "count_type" "-1" }
+{ "classname" "hud_timer" "targetname" "escape_timer" "count_time" "30" "count_type" "-1" }
+)");
+    sim::World world(bsp, &host);
+    host.bind(&world);
+    REQUIRE(host.load_level(world.entity(0)->value("levelscript")));
+    world.start();
+    CHECK(host.eval("Find('get_out').remaining_time") == "0.0");
+    CHECK(host.eval("Find('get_out').count_time") == "60.0");
+    world.queue_input("get_out", "RestartTimer", "", 0, sim::kNoEntity, sim::kNoEntity);
+    world.queue_input("get_out", "StartTimer", "", 0, sim::kNoEntity, sim::kNoEntity);
+    world.advance(15.0);
+    REQUIRE(host.exec("storeTimer()"));
+    CHECK(host.eval("44.9 < G.Society_Countdown < 45.1") == "1");
+    REQUIRE(host.exec("setupEscapeTimer()"));
+    world.advance(5.0);
+    const auto shown = [&] {
+        for (const sim::HudTimerReading& r : sim::hud_timers(world)) {
+            if (r.shown) {
+                return r.seconds;
+            }
+        }
+        return 0.0f;
+    };
+    CHECK(shown() == doctest::Approx(40.0f).epsilon(0.01));
+    CHECK(out.empty());
+}
+
 TEST_CASE("Python host: StartBarter's arguments are the stage, the restrict flags and the vendor state") {
     Files files;
     files.files["python/vamputil.py"] = "import __main__\nFind = __main__.FindEntityByName\n";

@@ -62,6 +62,7 @@ Whole features the game holds but never shows (cut content) are in [CUT_CONTENT.
 | Followers | Vanilla `vamputil.py`'s `fleeingHos` uses `G` undefined: a NameError, the prostitute neither let go nor afraid (5) | Kept (vanilla script) |
 | Followers | `hw_hub_1`'s `prostitute_filter` is among the prostitutes `resetHos` and `IsFollowerOf` go through (6) | Kept (vanilla script) |
 | Followers | `unfinishedHo` leaves `G.Whore_Follower` set; `endRomero` only prints (7) | Kept (vanilla script) |
+| Followers | `sp_soc_4`'s and `sp_soc_3`'s graphs have gaps on the way out, and Johansen stays behind when the player runs ahead ([followers.md](scripting/followers.md#what-a-follower-does)) | Fixed: a follower goes the way its boss went (the graphs are as they were) |
 | Followers | Possession's boss is never cleared (only the constructor and `ResolveFollowerBoss` write it); the victim's death at the hit's end makes it moot ([followers.md](scripting/followers.md#possession)) | Kept (moot) |
 | Voices | `floatfreq` 8 turns floats off, yet 49 hub makers and the pier cops set it; X gives 1 in X + 1 ([voices.md](scripting/voices.md#the-originals-slips) 1) | Kept |
 | Voices | Idle_Agitated cannot play for any NPC but the zombies: the idle gate takes Idle and Combat, whose masks lack its bit, and refuses Alert, whose has it (2) | Fixed: the gate takes Alert too, as HL2's does |

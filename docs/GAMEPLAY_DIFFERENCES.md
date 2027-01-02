@@ -107,6 +107,7 @@ The other pages mark the same things as *OpenBL's*. A new difference in how the 
 | What | In the original | In OpenBL | More |
 |---|---|---|---|
 | Dogs | In no map; one that a mod adds snarls and runs up to whoever comes too close, but never attacks | They attack and bite, unless the map bites for them and has that switched off. Nobody can feed on them or kill them by stealth | [animals.md](scripting/animals.md#the-dog) |
+| Followers left behind | One that finds no way to the player over the map's graph stands where it is until they come back into sight, as Johansen can in the Society's caves | It goes the way the player went | [followers.md](scripting/followers.md#what-a-follower-does) |
 | **Giving up a chase** (agreed) | 73 recorded lines that never play; one time in four the line for losing sight of somebody | The other three times, one of the group says it is giving up | [voices.md](scripting/voices.md#barks) |
 | **Animals as witnesses** (agreed; Alternative Balancing) | A rat, a cat or a dog that sees a crime brings the police, or costs a Masquerade violation, as a person does; one whose template a mod marks "always innocent" costs Humanity when killed | They tell nobody, and killing or draining one never costs Humanity | [reactions.md](scripting/reactions.md#animals) |
 | **Dead rats and cats** | Their models have no ragdoll and no death animation: killed, they should stop where they stand | They fall over and lie there | [animals.md](scripting/animals.md#dead) |
