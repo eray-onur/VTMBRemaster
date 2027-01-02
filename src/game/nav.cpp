@@ -585,7 +585,7 @@ std::optional<std::size_t> NavGraph::los_node(const sim::World& world, sim::Enti
         const std::size_t n = open.top().second;
         open.pop();
         if (n != *start && !(locked && locked(n))) {
-            // (No climb nodes in the shipped graphs: none is type 4.)
+            // (The shipped graphs have four climb nodes, type 4.)
             const float d = distance(nodes_[n], threat);
             if (d < max && d > min && shoots(nodes_[n])) {
                 return n;

@@ -298,7 +298,7 @@ bool ming_xiao_take_killing_blow(World& world, Npc& npc, float points, EntityId 
 // SCHED_VMING_XIAO_DIE (game::MingXiao's, by `dying`); its death begun
 // (m_bPlayedDeathAnim), dying, invincible.
 void ming_xiao_die(World& world, Npc& npc, EntityId killer);
-// ming_xiao_grub_death (1; OpenBL has no console, so always on): read in
+// ming_xiao_grub_death (a cvar of the original's, 1; always on here): read in
 // her second Event_Killed (0x10395be2), not a proxy's.
 inline constexpr bool kMingGrubDeath = true;
 // Her second Event_Killed with ming_xiao_grub_death: each severed tentacle

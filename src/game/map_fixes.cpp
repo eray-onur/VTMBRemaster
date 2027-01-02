@@ -191,19 +191,19 @@ int theatre(std::vector<Pairs>& entities) {
 }
 
 int endings_b(std::vector<Pairs>& entities) {
+    // The Kuei-jin's ending: Ming Xiao's animation puts her under the floor
+    // 97.77 s in, and the camera on her face leaves only at 98, by the
+    // shipped 6 s of its way. Two fifths of a second sooner, which the shot
+    // after it, of the player's face, gets. The Unofficial Patch gives the
+    // way 5 s, and is left alone.
     int made = 0;
-    // The Kuei-jin's ending (docs/scripting/camera_tracks.md#playing): its
-    // animation keeps Ming Xiao under the floor from 97.67 to 100.03 s
-    // (frames 2931 to 3001), behind the shot of the player's face, which the
-    // tracks' 2% (CameraKey::kRate) bring on from 96.1 to 100.0 s by the
-    // shipped 6 s of the way before it. The Unofficial Patch gives that way
-    // 5 s, for a game whose tracks do not run fast, and the next shot came a
-    // second before her. A tenth over the shipped time: she is there.
-    for (const char* name : {"kueijin_camera_y", "kueijin_target_y"}) {
-        Pairs* key = find(entities, "camera_keyframe", name);
-        if (key && (value_of(*key, "MoveTime") == "5" || value_of(*key, "MoveTime") == "6")) {
-            set_value(*key, "MoveTime", "6.1");
-            ++made;
+    for (const std::string role : {"camera", "target"}) {
+        Pairs* way = find(entities, "camera_keyframe", "kueijin_" + role + "_y", "MoveTime", "6");
+        Pairs* face = find(entities, "camera_keyframe", "kueijin_" + role + "_z2", "Pause", "4");
+        if (way && face) {
+            set_value(*way, "MoveTime", "5.6");
+            set_value(*face, "Pause", "4.4");
+            made += 2;
         }
     }
     return made;

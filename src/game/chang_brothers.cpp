@@ -292,7 +292,8 @@ bool ChangBrothers::select(sim::World& world, NpcActions& actions, NpcCombat& co
     const formats::Vec3 feet = player.feet();
     const formats::Vec3 at = world.entity(b.id)->position();
     Brother* o = other(b);
-    if (o && !(alive(world, o->id) && combat.fighting(o->id))) {
+    const bool partner = o && alive(world, o->id);
+    if (o && !(partner && combat.fighting(o->id))) {
         o = nullptr;
     }
     const float damage = damage_of(world, b.id);
@@ -321,10 +322,12 @@ bool ChangBrothers::select(sim::World& world, NpcActions& actions, NpcCombat& co
         return true;
     }
     // The teleport (the blade's; CheckForTeleport 0x1036cab0): a tenth of
-    // its health lost since the last, or the player has faced it long
-    // enough: 21 s with both alive, 7 with the other gone.
+    // its health lost since the last, or the player has faced it for 21 s
+    // with the other alive. Left alone he is never faced out of his place
+    // (GetOtherBrother, 0x1036e2f0, is asked first, at 0x1036cb34; the 7 s
+    // the original has for it are out of reach).
     if (b.index == 0 && (damage - b.damage_at_teleport >= kTeleportDamage ||
-                         (other(b) && time - b.faced_since >= (o ? kFacedTogether : kFacedAlone)))) {
+                         (partner && time - b.faced_since >= kFacedTogether))) {
         begin_teleport(world, actions, b, Plan::Teleport, false, time,
                        damage - b.damage_at_teleport >= kTeleportDamage ? "hurt" : "faced too long");
         return true;

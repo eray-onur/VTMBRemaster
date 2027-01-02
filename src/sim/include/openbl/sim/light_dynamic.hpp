@@ -37,7 +37,7 @@ public:
     // dlight exponent, a signed byte ("205 219 233 5" reads 205: -51).
     int exponent() const { return exponent_; }
     float radius() const { return radius_; }      // "distance" (m_Radius).
-    float inner_cone() const { return inner_; }   // "_inner_cone", degrees across.
+    float inner_cone() const { return inner_; }   // "_inner_cone", degrees from the axis.
     float outer_cone() const { return outer_; }   // "_cone": over 0, a spot.
     float spot_radius() const { return spot_; }   // "spotlight_radius".
     int style() const { return style_; }          // "style" (m_LightStyle).

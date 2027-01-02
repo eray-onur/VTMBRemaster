@@ -19,7 +19,7 @@ So what counts is water seen from close by, indoors, by lamplight, with people i
 Seen in captures at the played settings (`la_hub_1`, `hw_warrens_5`, `la_plaguebearer_sewer_1`, `sp_giovanni_2a`, `sp_soc_3`, `ch_temple_1`):
 
 1. The surface does not know anyone is there. Splashes are drawn over it, but no wave leaves a wading body, a bullet, a falling crate or a trickle from a pipe.
-2. The Giovanni pool has eight lamps in its walls and a tiled floor with no pattern of light on it, nor on the walls round it.
+2. The Giovanni pool has ten lamps in its walls and a tiled floor with no pattern of light on it, nor on the walls round it.
 3. In the Warrens and the Plaguebearer's sewer the water between the reflections is plain black: a lamp lights nothing inside the water.
 4. Every channel's waves drift the same way, 45 degrees to the map, across the channel as often as along it.
 5. Walls and pillars meet the water in a clean line, dry down to it.

@@ -2,7 +2,7 @@
 
 *OpenBL's* (agreed with the project's owner on 2026-12-31), part of the [Alternative Balancing](../UI.md#alternative-balancing) option. With it off, nothing on this page happens. The vampires come first; [the hunters](#hunters) have rules of their own at the end.
 
-In the original a discipline of an NPC's starts only where a map's script switches it on, and then has no end ([disciplines.md](disciplines.md#scripted-disciplines)). The ratings in the templates are read by nothing that would use them. So Bishop Vick has Celerity 3 and Thaumaturgy 3 and never uses either, nor do the Hallowbrook's twelve Celerity gunmen, nor anybody Protean: the maps do ask `protean 3` for seven of them, but `SetScriptedDiscipline` does not know the name and refuses it. Here they use them.
+In the original a discipline of an NPC's starts only where a map's script switches it on, and then has no end ([disciplines.md](disciplines.md#scripted-disciplines)). The ratings in the templates are read by nothing that would use them. So Bishop Vick has Celerity 3 and Thaumaturgy 3 and never uses either, nor do the Hallowbrook's twelve Celerity gunmen, nor anybody Protean: the maps do ask `protean 3` for eight of them, but `SetScriptedDiscipline` does not know the name and refuses it. Here they use them.
 
 ## Who
 

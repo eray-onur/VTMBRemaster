@@ -66,7 +66,7 @@ Any other tentacle gets 20. For the front tentacles the original also reads `Fro
 
 OpenBL keeps all of this on her `sim::Npc` (`Npc::ming_xiao`, `sim::MingXiaoState`), saved with her. A regrowth not due is written as -1. Tests: "Ming Xiao: her tentacles' times…" and "Ming Xiao: she spawns with six tentacles…" in `tests/test_ming_xiao.cpp`.
 
-- Not carried over: `debug_tentacle_mask`, which overrides her body value when 0 or more (OpenBL has no console variables), and her `+0x1574` of −0.5 (*guess*: her field of view), set by the same `Spawn`.
+- Not carried over: `debug_tentacle_mask`, which overrides her body value when 0 or more (a debugging variable OpenBL's console does not have), and her `+0x1574` of −0.5 (*guess*: her field of view), set by the same `Spawn`.
 
 ## Her damage
 
@@ -331,7 +331,7 @@ Where OpenBL differs:
 - *OpenBL's:* the node locks its random way keeps off are hers alone. The original's locks are on the graph's nodes, shared by every NPC.
 - *Inferred:* her facing is `m_vecForward`, which `CoordinateTroops` reads. Where the field is written was not read.
 - *Inferred:* the ideal state is taken as a schedule is chosen (Source's `MaintainSchedule`).
-- The flopping tentacle keeps the human hull until it turns (the constructors set 0; `CHANGE_MODEL` is the only other writer found). Its 5 s of ignored collisions is moot: OpenBL's NPCs walk through each other.
+- The flopping tentacle keeps the human hull until it turns (the constructors set 0; `CHANGE_MODEL` is the only other writer found). *Not built:* its 5 s of ignored collisions. In OpenBL another character in its way stops it from the start.
 
 Leads not acted on:
 - The troika's `OnTakeDamage` fires an output of its own when it refuses damage, at most once a frame (`+0x5e0c`). Its name was not found.
@@ -414,7 +414,7 @@ Leads not acted on:
 - `Ming_xiao_baby_transform_emitter` and `Ming_xiao_death_proxy_emitter2` are not in the shipped `particles/`. OpenBL asks for them, so a mod that adds them is shown.
 - The static at `0x1093bd30` next to the hint cursor, in the navigator goal `FIND_TRANSFORM_PATH` builds. Its use was not read.
 - `TASK_SET_DYING` and `TASK_DIE` beyond `Event_Killed`, as for the severed tentacle.
-- The other `IsProxy` call (`0x1039a2b1`) is the developer command `ming_xiao_particle`, which shows one of her effects and passes proxies by. OpenBL has no console.
+- The other `IsProxy` call (`0x1039a2b1`) is the developer command `ming_xiao_particle`, which shows one of her effects and passes proxies by. OpenBL's console does not have it.
 - A proxy goes for props as she does: the pickup comes before its `CLOSE_DISTANCE`.
 
 ## The regrowth
@@ -559,7 +559,7 @@ OpenBL's code:
 Where OpenBL differs:
 - *OpenBL's,* as for a proxy: while she dies she keeps 1 hit point and holds her death's last frame until `TASK_DIE`. Then `World::kill_npc` kills her.
 - *OpenBL's:* a death begins this way only once she has changed into the monster. Before that, OpenBL's usual death of an NPC takes her; the original's `Die` would play her human model's `ACT_DIESIMPLE`. Her conversation and change leave no moment for it.
-- *OpenBL's:* `ming_xiao_grub_death` is always on, since OpenBL has no console.
+- *OpenBL's:* `ming_xiao_grub_death` is always on: OpenBL's console does not have the variable.
 - *OpenBL's:* the last shake may be handled a frame after her death ends, since OpenBL's model events arrive after the frame that passed them.
 
 ## Her health bar

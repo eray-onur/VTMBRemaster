@@ -16,7 +16,9 @@ TEST_CASE("VMT parse") {
                                "\t\"$baseTexture\" \"models\\Scenery\\misc\\fwheel\\whllghts\"\r\n"
                                "\t\"$surfaceprop\" \"concrete\"\r\n"
                                "\t\"$surfaceprop\" \"brick\"\r\n"
+                               "\t\"$envmapmask\" \"\"\r\n"
                                "\t\"$envmapmask\" \"/models/scenery/ref.vtf\"\r\n"
+                               "\t\"$EnvmapMask\" \"other\"\r\n"
                                "\t\"Proxies\" { \"AnimatedTexture\" { \"animatedTextureFrameRate\" \"10\" } }\r\n"
                                "\t\"LightmappedGeneric_DX6\" { \"$basetexture\" \"old\" }\r\n"
                                "}\r\n");

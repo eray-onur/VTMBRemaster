@@ -20,6 +20,7 @@
 #include <cmath>
 #include <map>
 #include <string>
+#include <tuple>
 #include <vector>
 
 using namespace openbl;
@@ -103,10 +104,8 @@ TEST_CASE("Camera tracks: a position and a target track, their outputs, the rest
     CHECK(s.world->camera_plays(s.id("Cam_1"), false));
     CHECK_FALSE(s.world->camera_plays(s.id("Cam_1"), true));
 
-    // The chain's times run kRate fast against the world's.
-    constexpr double R = sim::CameraKey::kRate;
     // Half way in time: 0.625 of the way by its rates, 0.654 on the spline.
-    s.to(1.5 / R);
+    s.to(1.5);
     view = s.world->camera_override();
     CHECK((*view->position)[0] == doctest::Approx(568 - 232 * 0.654297).epsilon(0.0001));
     CHECK((*view->position)[2] == doctest::Approx(316));
@@ -114,18 +113,18 @@ TEST_CASE("Camera tracks: a position and a target track, their outputs, the rest
     CHECK((*view->target)[2] < 316.0f);
     CHECK((*view->target)[2] > 300.0f);
     CHECK(s.sent["reached.Trigger"] == 0);
-    s.to(2.99 / R);
+    s.to(2.99);
     CHECK(s.sent["reached.Trigger"] == 0);
-    s.to(3.0 / R);
+    s.to(3.0);
     CHECK(s.sent["reached.Trigger"] == 1); // On arrival, before its pause.
     CHECK(s.sent["left.Trigger"] == 0);
-    s.to(4.5 / R); // The target half way: eased both ways, half the drop.
+    s.to(4.5); // The target half way: eased both ways, half the drop.
     view = s.world->camera_override();
     CHECK((*view->position)[0] == doctest::Approx(336));
     CHECK((*view->target)[2] == doctest::Approx(192));
-    s.to(8.9 / R);
+    s.to(8.9);
     CHECK(s.sent["done.Trigger"] == 0);
-    s.to(9.01 / R);
+    s.to(9.01);
     CHECK(s.sent["left.Trigger"] == 1);
     CHECK(s.sent["done.Trigger"] == 1);
     CHECK(s.sent["reached.Trigger"] == 1);
@@ -150,30 +149,127 @@ TEST_CASE("Camera tracks: a position and a target track, their outputs, the rest
     CHECK_FALSE(s.world->camera_plays(s.id("Cam_1"), false));
 }
 
-TEST_CASE("Camera tracks: Ming Xiao is back before the shot behind the player, in the Kuei-jin's ending") {
-    // sp_endsequences_b's two keys before the player's face: 6 s in the
-    // game's map, 5 in the Unofficial Patch's; another time is left alone.
-    for (const auto& [shipped, corrected] : {std::pair{"6", "6.1"}, std::pair{"5", "6.1"}, std::pair{"4", "4"}}) {
+TEST_CASE("Camera tracks: once one has cut, the other's cuts come up to a tenth of a second early") {
+    // Both cut at 1 s (the target a little later) and at 3, and the
+    // position once more at 5, its target standing.
+    constexpr std::string_view kTwo = R"MAP(
+{ "classname" "worldspawn" }
+{ "classname" "camera_track" "targetname" "p0" "NextKey" "p1" "TimeControl" "1" "MoveTime" "0" "Pause" "1" "HoldAtEnd" "1" "origin" "0 0 0" }
+{ "classname" "camera_keyframe" "targetname" "p1" "NextKey" "p2" "TimeControl" "1" "MoveTime" "0" "Pause" "2" "origin" "100 0 0" }
+{ "classname" "camera_keyframe" "targetname" "p2" "NextKey" "p3" "TimeControl" "1" "MoveTime" "0" "Pause" "2" "origin" "200 0 0" }
+{ "classname" "camera_keyframe" "targetname" "p3" "TimeControl" "1" "MoveTime" "0" "Pause" "1" "origin" "300 0 0" }
+{ "classname" "camera_track" "targetname" "t0" "NextKey" "t1" "TimeControl" "1" "MoveTime" "0" "Pause" "1.06" "HoldAtEnd" "1" "origin" "0 0 10" }
+{ "classname" "camera_keyframe" "targetname" "t1" "NextKey" "t2" "TimeControl" "1" "MoveTime" "0" "Pause" "2" "origin" "0 0 20" }
+{ "classname" "camera_keyframe" "targetname" "t2" "TimeControl" "1" "MoveTime" "0" "Pause" "9" "origin" "0 0 30" }
+)MAP";
+    const auto cuts = [&](std::string map, std::string_view target) {
+        Stage s(kTwo);
+        s.world->set_map_name(std::move(map));
+        s.send("p0", "PlayAsCameraPosition");
+        if (!target.empty()) {
+            s.send(target, "PlayAsCameraTarget");
+        }
+        std::vector<double> at[2];
+        float x = 0, z = 10;
+        for (int i = 1; i <= 600; ++i) {
+            s.to(i * 0.01);
+            const auto view = s.world->camera_override();
+            if (view->position && (*view->position)[0] != x) {
+                x = (*view->position)[0];
+                at[0].push_back(s.world->time());
+            }
+            if (view->target && (*view->target)[2] != z) {
+                z = (*view->target)[2];
+                at[1].push_back(s.world->time());
+            }
+        }
+        return std::pair{at[0], at[1]};
+    };
+    const auto [p, t] = cuts("sp_theatre", "t0");
+    REQUIRE(p.size() == 3);
+    REQUIRE(t.size() == 2);
+    CHECK(p[0] == doctest::Approx(1.0).epsilon(0.011));
+    CHECK(t[0] == doctest::Approx(p[0]).epsilon(0.011)); // With it, not at 1.06.
+    CHECK(p[1] == doctest::Approx(p[0] + 1.9).epsilon(0.011));
+    CHECK(t[1] == doctest::Approx(p[1]).epsilon(0.011));
+    CHECK(p[2] == doctest::Approx(p[1] + 1.9).epsilon(0.011));
+    // The one map whose tracks keep their times, and a track on its own.
+    const auto [q, u] = cuts("sp_endsequences_b", "t0");
+    REQUIRE(q.size() == 3);
+    REQUIRE(u.size() == 2);
+    CHECK(q[2] == doctest::Approx(5.0).epsilon(0.003));
+    CHECK(u[1] == doctest::Approx(3.06).epsilon(0.005));
+    const auto [alone, none] = cuts("sp_theatre", "");
+    REQUIRE(alone.size() == 3);
+    CHECK(none.empty());
+    CHECK(alone[2] == doctest::Approx(5.0).epsilon(0.003));
+}
+
+TEST_CASE("Camera tracks: the camera leaves Ming Xiao before she is gone, in the Kuei-jin's ending") {
+    // sp_endsequences_b's way on her face: 6 s in the game's map, 5 in the
+    // Unofficial Patch's, which is left alone. The cuts after it stay.
+    for (const auto& [shipped, way, face] : {std::tuple{"6", "5.6", "4.4"}, std::tuple{"5", "5", "4"}}) {
         CAPTURE(shipped);
         formats::BspFile bsp;
         std::string text = R"({ "classname" "worldspawn" })";
-        for (const char* name : {"kueijin_camera_y", "kueijin_target_y", "kueijin_camera_w"}) {
-            text += std::string("\n{ \"classname\" \"camera_keyframe\" \"targetname\" \"") + name + "\" \"MoveTime\" \"" +
-                    shipped + "\" }";
+        for (const std::string role : {"camera", "target"}) {
+            text += "\n{ \"classname\" \"camera_keyframe\" \"targetname\" \"kueijin_" + role + "_y\" \"MoveTime\" \"" +
+                    shipped + "\" }\n{ \"classname\" \"camera_keyframe\" \"targetname\" \"kueijin_" + role +
+                    "_z2\" \"Pause\" \"4\" }";
         }
         bsp.set_entities(formats::parse_bsp_entity_pairs(text));
-        const auto move_time = [&](std::size_t n) {
-            for (const auto& [k, v] : bsp.entity_pairs[n]) {
-                if (k == "MoveTime") {
-                    return v;
-                }
-            }
-            return std::string();
-        };
         game::apply_map_fixes("sp_endsequences_b", bsp);
-        CHECK(move_time(1) == corrected);
-        CHECK(move_time(2) == corrected);
-        CHECK(move_time(3) == shipped); // Another key.
+        for (const std::size_t n : {1, 3}) {
+            CHECK(bsp.entity_pairs[n].back().second == way);
+            CHECK(bsp.entity_pairs[n + 1].back().second == face);
+        }
+    }
+}
+
+TEST_CASE("Camera tracks integration: the Embrace's and the courtroom's cuts come as the original's footage has them") {
+    auto game = test::game_dir();
+    if (!game) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    // sp_theatre's four long tracks: with both of a pair playing, the cuts
+    // come at 0.980 of the times they come at with one alone.
+    const vfs::GameFileSystem gfs(*game);
+    for (const std::string pair : {"embrace", "courtroom"}) {
+        CAPTURE(pair);
+        // Until the map itself starts what comes after the Embrace.
+        const int seconds = pair == "courtroom" ? 160 : 57;
+        const std::string number = pair == "courtroom" ? "_1" : "";
+        const auto cuts = [&](bool both) {
+            game::Session session(gfs, {});
+            session.start("sp_theatre");
+            sim::World& w = session.world();
+            const sim::EntityId any = w.find_by_class("worldspawn").front();
+            w.fire_input(w.find_by_name(pair + "_camera" + number).front(), "PlayAsCameraPosition", "", any, any);
+            if (both) {
+                w.fire_input(w.find_by_name(pair + "_target" + number).front(), "PlayAsCameraTarget", "", any, any);
+            }
+            const double start = w.time();
+            std::vector<double> at;
+            std::optional<formats::Vec3> last;
+            for (int i = 0; i < seconds * 60; ++i) {
+                w.advance(1.0 / 60);
+                const auto view = w.camera_override();
+                if (!view || !view->position) {
+                    continue;
+                }
+                const formats::Vec3 p = *view->position;
+                if (last && std::hypot(p[0] - (*last)[0], p[1] - (*last)[1], p[2] - (*last)[2]) > 25) {
+                    at.push_back(w.time() - start);
+                }
+                last = p;
+            }
+            return at;
+        };
+        const auto alone = cuts(false), together = cuts(true);
+        REQUIRE(alone.size() >= 10);
+        REQUIRE(together.size() >= alone.size()); // Those that come within the time.
+        CHECK(together[alone.size() - 1] / alone.back() == doctest::Approx(0.980).epsilon(0.004));
     }
 }
 
@@ -256,12 +352,9 @@ TEST_CASE("Camera tracks: speeds, cuts, a chain's end, coming from the player's 
     REQUIRE(view);
     CHECK_FALSE(view->target); // No target track: as the player looks.
     CHECK(view->weight == 0.0f);
-    // The chain's times run kRate fast against the world's; the blend from
-    // the player's view keeps the world's.
-    constexpr double R = sim::CameraKey::kRate;
-    s.to(1.0 / R);
+    s.to(1.0);
     view = s.world->camera_override();
-    CHECK(view->weight == doctest::Approx(0.5 / R)); // Not quite half way in from the player's view.
+    CHECK(view->weight == doctest::Approx(0.5)); // Not quite half way in from the player's view.
     // 200 units at 100 a second (the next key a corner): half way in time.
     CHECK((*view->position)[0] == doctest::Approx(200 * (0.25 + 0.375 - 0.125)));
     CHECK(s.sent["at1.Trigger"] == 0);
@@ -285,17 +378,17 @@ TEST_CASE("Camera tracks: speeds, cuts, a chain's end, coming from the player's 
         CAPTURE(w == &loaded);
         w->sent.clear();
         REQUIRE(w->world->camera_override());
-        CHECK(w->world->camera_override()->weight == doctest::Approx(0.5 / R));
+        CHECK(w->world->camera_override()->weight == doctest::Approx(0.5));
         w->to(2.0);
         CHECK(w->sent["at1.Trigger"] == 1);
         CHECK(w->sent["at2.Trigger"] == 1); // The cut: reached in the same instant.
         CHECK((*w->world->camera_override()->position)[1] == doctest::Approx(300));
         CHECK(w->world->camera_override()->weight == 1.0f);
-        w->to(3.0 / R);
+        w->to(3.0);
         CHECK(w->sent["done.Trigger"] == 0);
         // The chain ends after the last key's pause; not held, the camera
         // is the player's again.
-        w->to(3.05 / R);
+        w->to(3.05);
         CHECK(w->sent["done.Trigger"] == 1);
         CHECK_FALSE(w->world->camera_override());
     }

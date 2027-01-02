@@ -122,14 +122,16 @@ TEST_CASE("Level changes: the trigger, the landmark offset, arriving, revisiting
 TEST_CASE("Level changes: nobody acts before who speaks to the player as they arrive has spoken") {
     // Ming Xiao by Hallowbrook's door (la_hub_1), three seconds on.
     const Rules rules = test::character_rules();
+    std::vector<std::unique_ptr<formats::BspFile>> maps; // The worlds keep to them.
     const auto arrive = [&](const char* delay, const char* hates) {
-        auto w = std::make_unique<World>(map_from(std::string(R"(
+        maps.push_back(std::make_unique<formats::BspFile>(map_from(std::string(R"(
 { "classname" "worldspawn" }
 { "classname" "info_landmark" "targetname" "door" "origin" "0 0 0" "OnEnterMapHere" "ming,StartPlayerDialog,,)") +
                                                   delay + R"(,-1,," }
 { "classname" "npc_VHumanCombatant" "targetname" "ming" "origin" "100 0 0" "dialogname" "dlg/ming.dlg" "player_reaction" ")" +
                                                   hates + R"(" }
-)"));
+)")));
+        auto w = std::make_unique<World>(*maps.back());
         w->set_rules(&rules);
         w->start(false);
         LevelChange c;

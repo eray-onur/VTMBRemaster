@@ -1264,6 +1264,8 @@ public:
     // map's name, by which they may say who; both outlive the world. The map's
     // NPCs are given their weapons now, each its stats as its sheet is made.
     void set_group_rules(const GroupRules* rules, std::string map);
+    // The map's name, where a rule of the original's asks for it.
+    void set_map_name(std::string map) { map_name_ = std::move(map); }
     // The rules or what they are set to have changed: NPCs whose sheets are
     // made take what they give now, where a stat is still as it was given.
     void take_group_rules();
@@ -1805,6 +1807,8 @@ private:
         bool head = false; // An NPC as the target: its head, not its middle.
     };
     std::array<CameraRole, 2> camera_; // The position's track, the target's.
+    std::string map_name_;
+    void cut_cameras_together();
     std::optional<Crossfade> crossfade_; // The last teleport's.
     std::optional<Crossfade> carried_;   // The same, until take_carried.
     double crossfade_start_ = 0;

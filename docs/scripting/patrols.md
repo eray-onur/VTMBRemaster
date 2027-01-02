@@ -4,7 +4,7 @@ NPCs walk patrol paths in 31 of the Steam maps: the Santa Monica cops' beats, gu
 
 ## Inputs
 
-Maps fire them as inputs (159 `SetupPatrolType` and 159 `FollowPatrolPath` connections, 87 `ClearPatrolPath`), and level scripts call them as methods (`npc.SetupPatrolType("9999 2 FOLLOW_PATROL_PATH_WALK")`). The dead take none of them.
+Maps fire them as inputs (155 `SetupPatrolType` and 155 `FollowPatrolPath` connections, 87 `ClearPatrolPath`), and level scripts call them as methods (`npc.SetupPatrolType("9999 2 FOLLOW_PATROL_PATH_WALK")`). The dead take none of them.
 
 - **`SetupPatrolType "RepeatCount PathType Schedule"`** (split at spaces or commas) starts a path anew, without points.
   - A negative repeat count drops the input ("Could not get repeat type").

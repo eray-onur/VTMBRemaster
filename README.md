@@ -1,6 +1,6 @@
 # OpenBL
 
-OpenBL is an open-source, clean-room engine reimplementation that runs *Vampire: The Masquerade – Bloodlines* (2004) using the game data from your own retail, Steam or GOG copy.
+OpenBL is an open-source reimplementation of the engine that runs *Vampire: The Masquerade – Bloodlines* (2004) using the game data from your own retail, Steam or GOG copy.
 
 The goals:
 
@@ -93,13 +93,13 @@ VTMBRemastered [--game DIR] [--map NAME] [--show TARGETNAME]... [--npc-sequence 
 
 Without `--map` it shows the main menu.
 
-Controls: hold the right mouse button to look around, **WASD** to move, **E**/**Q** (or **Space**/**Ctrl**) to go up and down, **Shift** to move faster, the mouse wheel to change speed. With `--walk` the map is played, as in the game (the mouse turns the view with no button held, **Space** jumps, **Ctrl** crouches, **Shift** walks slowly, **E** uses doors, buttons and switches and talks, the mouse wheel selects a discipline and the right button uses it, **F8** ends them, **Z** switches between first and third person, the left button readies the fists and attacks (Z then holsters them); `--third-person` starts in third person). To fly in a game there is the console's `noclip` ([docs/UI.md](docs/UI.md#cheats)). In both, **C** to copy the current view as `--pos X Y Z --angles PITCH YAW` (also printed, with a ready `--shots` line), **P** to pause the scene clock (animations, light styles, particles), **Esc** to quit. **P** does nothing while text is being typed (a computer's terminal, a save's or the new character's name). With `--map`, the window title shows the position, angles, frame rate and speed.
+Controls: hold the right mouse button to look around, **WASD** to move, **E**/**Q** (or **Space**/**Ctrl**) to go up and down, **Shift** to move faster, the mouse wheel to change speed. With `--walk` the map is played, as in the game (the mouse turns the view with no button held, **Space** jumps, **Ctrl** crouches, **Shift** walks slowly, **E** uses doors, buttons and switches and talks, the mouse wheel selects a discipline and the right button uses it, **F8** ends them, **Z** switches between first and third person, the left button readies the fists and attacks, **H** holsters what is in hand; `--third-person` starts in third person). To fly in a game there is the console's `noclip` ([docs/UI.md](docs/UI.md#cheats)). In both, **F8** copies the current view as `--pos X Y Z --angles PITCH YAW` (also printed, with a ready `--shots` line). Without `--walk`, **P** pauses the scene clock (animations, light styles, particles). **Esc** opens the main menu. With `--map`, the window title shows the position, angles, frame rate and speed.
 
 `--screenshot` renders N frames, saves the back buffer as a PNG, and exits. `--time` fixes the scene clock at T seconds, so animated materials and light styles render the same way every time; `--sequence N` then writes N frames, `1/F` seconds apart (default 30 fps), as `out_000.png`, `out_001.png`, …. `--fov` uses the game's convention (horizontal at a 4:3 aspect; default 75). `--shots` renders a list of camera positions to PNGs; together with `openbl-cli image compare` it is used to compare OpenBL against the original game (see [docs/PARITY.md](docs/PARITY.md)). `--show` draws a `StartHidden` brush entity anyway (like `ent_fire NAME ScriptUnhide` in the game). `--input door1,Open` sends an input to the map's entities when it starts (`TARGET,INPUT[,PARAM[,DELAY]]`, repeatable), like the game's `ent_fire`. `--validation` enables the Khronos validation layer, if it's installed (it ships with the Vulkan SDK).
 
 ## Contributing
 
-Read [docs/LEGAL.md](docs/LEGAL.md) before contributing. Clean-room rules apply to everyone. After that, see [CONTRIBUTING.md](CONTRIBUTING.md).
+Read [docs/LEGAL.md](docs/LEGAL.md) before contributing. It says how the work is done (one person, with an AI assistant) and which sources are forbidden. After that, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 

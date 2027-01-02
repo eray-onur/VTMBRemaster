@@ -215,11 +215,12 @@ void NpcVoices::update(sim::World& world, float time, std::mt19937& rng, const S
         const bool pvs = !senses.in_pvs || senses.in_pvs(id);
         const bool sight = senses.in_sight && senses.in_sight(id);
         n.next_think = time + think_interval(distance, pvs, sight, std::uniform_real_distribution<float>(0, 1)(rng));
-        // A float first (ShouldFloat, 0x10294070, and 0x1027a530): the player
+        // A float first (ShouldFloat, 0x10294070, and 0x1027a530): in the
+        // Idle state alone (0x102940db, 0x102940ee), the player
         // within 50 units and not talking, its floatfreq neither 0 nor 8, 5 s
         // since its last, one time in floatfreq + 1. That think says nothing else.
         const int frequency = static_cast<int>(e.number("floatfreq"));
-        if (distance <= kFloatDistance && !senses.player_talking && frequency != 0 &&
+        if (!alert && !agitated && distance <= kFloatDistance && !senses.player_talking && frequency != 0 &&
             frequency != kFloatOff && time >= n.next_float) {
             if (std::uniform_int_distribution<int>(0, std::max(frequency, 0))(rng) == 0) {
                 say(world, id, "float", e.has_dialogue() ? kFloatHeardDialog : sim::kVoiceSoundLevel);

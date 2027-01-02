@@ -46,9 +46,9 @@ Each is a schedule. The next is named by the one before, so his moves run in cha
 | `ROAR` | Roars | his choice | `RUN_TO_BOTTOM_RANDOM` |
 | `IDLE` | Stands 0.1 s | his choice | |
 
-So the run to the bottom ends, by way of the leap up, the arches and the hiding place, in a teleport behind the player and a leap down at them. Only `IDLE` and the runs to the bottom can be cut short, and only by his being hurt; then he chooses again.
+So the run to the bottom ends, by way of the leap up, the arches and the hiding place, in a teleport behind the player and a leap down at them. Only `IDLE` and the runs to the bottom can be cut short: the runs only by his being hurt, `IDLE` (0.1 s) also by a new or seen enemy, fear, a provocation, a smell or a sound (in OpenBL by his being hurt alone). Then he chooses again.
 
-**Failures.** A run with no way to its node, or one that gets nowhere, fails with "no route". After six such failures since he last leapt or dived, every failure (of any kind) is a leap instead: `JUMP_DOWN`, then `JUMP_UP`, in turn (`TaskFail`).
+**Failures.** A run with no way to its node, or one that gets nowhere, fails with "no route". From the sixth such failure since he last leapt or dived, each of them is a leap instead: `JUMP_DOWN`, then `JUMP_UP`, in turn (`TaskFail`). A failure of any other kind is never one; until 2027-01-02 it was in OpenBL.
 
 ## His choice
 

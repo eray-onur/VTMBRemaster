@@ -658,14 +658,14 @@ void Andrei::begin(sim::World& world, NpcActions& actions, NpcCombat& combat, co
 void Andrei::fail(sim::World& world, NpcActions& actions, NpcCombat& combat, const sim::Player& player, Beast& b,
                   bool route, float time, std::mt19937& rng) {
     // TaskFail (0x103a9400): a failure of the no-route family counts; from
-    // the sixth since the last jump or dive set up, every failure (of any
-    // kind) is a jump instead, down and up in turn. Else the schedule's
-    // fail schedule.
+    // the sixth since the last jump or dive set up, each of these is a jump
+    // instead, down and up in turn. Else, and for a failure of any other
+    // kind, the schedule's fail schedule.
     if (route) {
         ++b.route_failures;
     }
     say(world, b, std::string("fails ") + sched_name(b.sched) + (route ? " (no route)" : ""));
-    if (b.route_failures >= kRouteFailures) {
+    if (route && b.route_failures >= kRouteFailures) {
         b.failure_type = !b.failure_type;
         begin(world, actions, combat, player, b, b.failure_type ? Sched::JumpDown : Sched::JumpUp, time, rng);
         return;

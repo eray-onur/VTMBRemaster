@@ -526,12 +526,11 @@ private:
 // events_world (one a map, targetname "world"; docs/scripting/reactions.md#cops):
 // the map's standing with the law and the Masquerade, and the outputs the
 // cops' response fires (OnCopsOutside, OnCopsComing, OnStart/EndCopPursuitMode,
-// OnStart/EndCopAlertMode; CopResponse). Keys: copwaitarea and copwaitgrace
-// (a wait area's cops come later, outside), nosferatu_tolerrant,
-// nofrenzyarea, the wetness fades. Inputs: SetSafeArea (0 combat, 1 safe, 2
-// elysium; the original keeps it here, OpenBL on worldspawn's safearea,
-// which the reactions and the HUD read), SetCopWaitArea, SetCopGrace,
-// SetNosferatuTolerant (worldspawn's nosferatu_tolerrant), SetNoFrenzyArea,
+// OnStart/EndCopAlertMode; CopResponse). Its inputs set the map's own keys,
+// worldspawn's: SetSafeArea (safearea: 0 combat, 1 safe, 2 elysium),
+// SetCopWaitArea and SetCopGrace (copwaitarea, copwaitgrace: a wait area's
+// cops come later, outside), SetNosferatuTolerant (nosferatu_tolerrant),
+// SetNoFrenzyArea (kept here in OpenBL; Frenzy reads both),
 // FadeGlobalWetness (World::fade_wetness), PlayEndCredits (World::play_credits).
 // Taken and left: AIEnable, HideCutsceneInterferingEntities,
 // UnhideCutsceneInterferingEntities.
@@ -561,11 +560,15 @@ public:
             return true;
         }
         if (iequals(name, "SetCopWaitArea")) {
-            set_value("copwaitarea", std::atoi(std::string(parameter).c_str()) != 0 ? "1" : "0");
+            if (Entity* ws = worldspawn()) {
+                ws->set_value("copwaitarea", std::atoi(std::string(parameter).c_str()) != 0 ? "1" : "0");
+            }
             return true;
         }
         if (iequals(name, "SetCopGrace")) {
-            set_value("copwaitgrace", std::string(parameter));
+            if (Entity* ws = worldspawn()) {
+                ws->set_value("copwaitgrace", std::string(parameter));
+            }
             return true;
         }
         if (iequals(name, "SetNoFrenzyArea")) {

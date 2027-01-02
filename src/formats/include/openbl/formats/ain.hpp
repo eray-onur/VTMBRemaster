@@ -50,8 +50,8 @@ AinGraph parse_ain(std::string_view text);
 // every shipped graph, read and written, is the same file byte for byte.
 std::string write_ain(const AinGraph& graph);
 
-// The single number in a .loc file. Meaning unknown: not the map revision
-// and not a CRC32 of the .bsp.
+// The single number in a .loc file: the bytes the original reads while it
+// loads the map, for its loading bar (docs/formats/ai_graphs.md).
 std::int64_t parse_loc(std::string_view text);
 
 } // namespace openbl::formats

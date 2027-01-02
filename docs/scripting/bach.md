@@ -158,7 +158,7 @@ His `GatherConditions` ends with a check for a player hiding from him (`0x10365a
   - His last hiding place is compared with this one. If |dx| × |dy| is under 20000, the hiding place counts as reused, and a second reuse running makes the player a camper. Otherwise the count starts again.
   - The place is kept.
 - **Hidden over 4 s:**
-  - If the player has moved under 200 units along either axis, they are a camper.
+  - If the player has moved under 200 units along both axes, they are a camper.
   - The place and time are kept again.
 - **Zones 7 and 10:** the player is a camper on every think while hidden there, and a new one each time. So his line is said again on each think. The engine lets the same sound go on while it plays, so the line plays over and over while the player stays.
 - **The throw.** With a camper:

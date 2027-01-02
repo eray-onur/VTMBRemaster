@@ -64,8 +64,7 @@ public:
 
     // The figures read from vampire.dll.
     static constexpr float kJumpPause = 16.0f;        // Between jump attacks, after a landing on the gallery.
-    static constexpr float kFacedAlone = 7.0f;        // Faced by the player this long, a brother alone teleports;
-    static constexpr float kFacedTogether = 21.0f;    // with both alive.
+    static constexpr float kFacedTogether = 21.0f;    // Faced by the player this long, a brother with the other alive teleports.
     static constexpr float kTeleportDamage = 0.1f;    // Or having lost this much of its health since the last.
     static constexpr float kUnitedPause = 30.0f;      // Between united attacks.
     static constexpr float kUnitedDamage = 0.5f;      // Once either has lost this much.

@@ -44,7 +44,7 @@ All five sections appear in every shipped file, in this order.
 - **`PLAINTEXT`**: the transcript, Windows-1252.
 - **`WORDS`**: one `WORD <text> <start> <end>` per word, with times in seconds, followed by a block of phonemes. Each phoneme line is `<code> <name> <start> <end> <weight> [<flags>]`:
   - `code` is the phoneme's IPA code point in decimal: 679 = U+02A7 `ʧ` ("ch"), 603 = U+025B `ɛ` ("eh"), 100 = `d`.
-  - `name` is an ARPAbet-style label. In a few hundred lines it disagrees with `code`; which of the two the original engine uses is unverified.
+  - `name` is an ARPAbet-style label. In a few hundred lines it disagrees with `code`; the original goes by the code ([ANIMATION.md](../ANIMATION.md#lip-sync)).
   - `weight` is 1.000 in every shipped file.
   - `flags` is missing in older files (11,228 lines). Where present it is 0, or 1 on 668 lines. Its meaning is unknown.
 - **`EMPHASIS`**: empty in every shipped file.

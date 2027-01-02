@@ -137,7 +137,7 @@ The maps connect `OnScriptEvent01` to `03` on three scripts:
 - **Mercurio opening and closing his door** in `sm_hub_1`: `enter_apt`, options 1 to 3 at its very end.
 - **A sconce** in `la_malkavian_2`: the stalker's lever pull, option 1.
 
-Animation event 1003 in what an NPC plays is `CAI_BaseNPC::HandleAnimEvent`'s (`0x10274e30`), its option n from 1 to 8. It goes to the NPC's scripted sequence if it has one: `CCineNPC::FireScriptEvent` (`0x101a7230`) fires `OnScriptEvent0n` (the outputs at `+0x5fcc`), the NPC the activator. Failing that it goes to the NPC's hint (`0x102d09b0`, its `OnAnimEventn`: only the werewolf's hints in `sp_observatory_2` connect it; not built), else to its interesting place ([interesting_places.md](interesting_places.md)). Animated cameras answer the event for themselves (`CCameraAnimated`, `0x10071900`). Code: the routing in `game::NpcPlaces::update`; test: "Animation event 1003: an NPC's scripted_sequence's OnScriptEvent before its interesting place's OnAnimEvent" in `tests/test_zombies.cpp`.
+Animation event 1003 in what an NPC plays is `CAI_BaseNPC::HandleAnimEvent`'s (`0x10274e30`), its option n from 1 to 8. It goes to the NPC's scripted sequence if it has one: `CCineNPC::FireScriptEvent` (`0x101a7230`) fires `OnScriptEvent0n` (the outputs at `+0x5fcc`), the NPC the activator. Failing that it goes to the NPC's hint (`0x102d09b0`, its `OnAnimEventn`: only the werewolf's hints in `sp_observatory_2` connect it: [werewolf.md](werewolf.md)), else to its interesting place ([interesting_places.md](interesting_places.md)). Animated cameras answer the event for themselves (`CCameraAnimated`, `0x10071900`). Code: the routing in `game::NpcPlaces::update`; test: "Animation event 1003: an NPC's scripted_sequence's OnScriptEvent before its interesting place's OnAnimEvent" in `tests/test_zombies.cpp`.
 
 (An earlier reading here held that no code fires these outputs; `FireScriptEvent` does.)
 
@@ -154,7 +154,7 @@ Animation event 1003 in what an NPC plays is `CAI_BaseNPC::HandleAnimEvent`'s (`
     - 1 and 2 walk (`ACT_WALK`) or run (`ACT_RUN`) to the goal entity (`ScheduledMoveToGoalEntity`). The goal is a place, where the entity is as the order is given (`0x102800c0`); it is not followed. *OpenBL's:* to within 16 units of it, by the node graph's way.
       - The player's place is where they stand. Until 2026-12-30 OpenBL took their entity's, which stays where the map put it, so `sm_warehouse_1`'s thugs ran there, and Prelude II's hunters found no way and stood where they were made.
     - 4 and 5 walk or run along the path from the goal (`ScheduledFollowPath`). OpenBL goes to the goal, then on through its `target` chain.
-    - 3 makes the goal the NPC's enemy (`SetEnemy`, its place known; `0x101a9a59`). With the player as goal, OpenBL hands the NPC to the fight (`NpcCombat::provoke`): the diner's assassins, neutral until then, attack. NPCs fighting each other are not built.
+    - 3 makes the goal the NPC's enemy (`SetEnemy`, its place known; `0x101a9a59`). With the player as goal, OpenBL hands the NPC to the fight (`NpcCombat::provoke`): the diner's assassins, neutral until then, attack. *Not built:* an NPC as the goal, which OpenBL only logs, though NPCs do fight each other ([reactions.md](reactions.md#relationships)).
   - The schedule is the NPC's until it gets there, finds no way, dies, is taken by something stronger (a fight), or a `scripted_sequence` takes it. Then it is its own again.
 
 ## Where OpenBL differs
@@ -173,4 +173,3 @@ Animation event 1003 in what an NPC plays is `CAI_BaseNPC::HandleAnimEvent`'s (`
 - **Where the action leaves the NPC** when its animation moves the skeleton without root motion, without spawnflag `0x2000` (see [the phases](#the-phases)).
 - **Spawnflag 8** (leave the corpse).
 - The scenes many scripts are combined with are in [choreographed_scenes.md](choreographed_scenes.md); the cutscene camera is in [camera_tracks.md](camera_tracks.md).
-- **What begins some scripts:** the NPC outputs `OnHearCombat` (Doris's cower) and `OnFoundPlayer`.

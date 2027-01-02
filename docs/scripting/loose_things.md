@@ -18,7 +18,7 @@ What the player throws, or lets go of while it moves as fast as a throw (360 uni
 | A can or a bottle, 1 kg | 5 | 5 | 5 | 5 | 5 |
 | A bin, 3 kg | 9 | 9 | 9 | 9 | 9 |
 | A barrel, 7 kg | 11 | 14 | 14 | 14 | 14 |
-| A chair, 15 kg | 11 | 18 | 28 | 31 | 33 |
+| A chair, 15 kg | 11 | 18 | 28 | 33 | 33 |
 | A crate, 100 kg | | | 28 | 36 | 40 |
 
 - **What it does to them:** under 8 (before the soak) a flinch, from 8 a stagger, from 20 it can knock them down, by the chance and the 5 seconds' rest of a blow made to throw ([melee.md](melee.md#a-throw-is-won); a weapon's own chance is the common 10% here). Bosses, and those whose template has `Disallow_Knockbacks`, are hurt and go on.

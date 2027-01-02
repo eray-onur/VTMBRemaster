@@ -1176,7 +1176,7 @@ std::string_view World::talk_refusal(EntityId npc, bool player_asks) const {
     if (npc_busy_with_discipline(npc)) {
         return "busy";
     }
-    // The game rules' +0x4ac (0x1023bd00): a level change under way.
+    // The world object's +0x4ac (0x1023bd00): a level change under way.
     if (level_change_) {
         return "the level is changing";
     }

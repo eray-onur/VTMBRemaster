@@ -45,7 +45,7 @@ A `prop_dynamic` is a breakable prop, as `prop_physics` is. Code: `PropDynamic` 
 - **Breaking:** `OnBreak` fires, the gibs its model's `.phy` lists are made in its place ([physics.md](physics.md#breaking)), its `explosion_params` explosion goes off at its middle, and it is gone.
 - **Inputs:** `Break` breaks one whatever its health. `SetHealth`, `AddHealth` and `RemoveHealth` set its health, fire `OnHealthChanged`, and at 0 or less break it. `FadeOutKill` (`0x1018f890`) fades it out as it does a physics prop ([physics.md](physics.md#breaking)): whole for the delay given, then fading over one to two seconds, then gone (Prelude II's phone mount in `bp_chase_1`). `SetDebris N` (`CBreakableProp`'s, `0x1018f920`) sets its collision group: debris (1), which the player and NPCs pass through, for a number that is not 0, and none (0) for 0 or no number at all; a save keeps it (`PropDynamic::input`, `sim::Physics::set_debris_entity`). The only use read, the Antitribu mod's urn in `sm_gallery_1`, sends it without a number as the urn breaks, so nothing follows there.
 - **The maps:** 611 of the 2,449 `prop_dynamic`s in 46 maps have health. They include:
-  - `sm_warehouse_1`'s 79 crates (`break_crate.mdl`, `break_crate_small.mdl`);
+  - `sm_warehouse_1`'s 45 crates (`break_crate.mdl`, `break_crate_small.mdl`);
   - the gallery's and the Ventrue tower's lights;
   - the theatre chairs of `hw_chinese_1`;
   - the Malkavian door handles;
@@ -187,7 +187,7 @@ Code: `EnvFloatingCamera` in `src/sim/env_particle.cpp`, `World::floating_camera
 - A level change clears them. Scripts' `ChangeMap` fades to black over its time and stays so until the map changes.
 
 **OpenBL's own way:**
-- **A fade in** (spawnflag 1, five in the maps): the server sends no fade-in flag, so the original's client holds the colour at full strength for the hold and the duration, then drops it at once. OpenBL fades it in as meant: held, then down to nothing over the duration.
+- **A fade in** (spawnflag 1, four in the maps): the server sends no fade-in flag, so the original's client holds the colour at full strength for the hold and the duration, then drops it at once. OpenBL fades it in as meant: held, then down to nothing over the duration.
 - A multiplying fade is drawn as the others; no shipped `env_fade` multiplies.
 - The fades run on the world's clock, so they wait while the game is paused.
 
@@ -205,14 +205,14 @@ What it shoots (`simulation`):
 - **1, a physics gib:** debris (`prop_physics`, spawnflag 4) thrown at that velocity and spun −60 to 60 degrees a second about each axis. When its life is over it fades out (`FadeOutKill`). A model with no collision model is shot as a point gib instead.
 - **2, a ragdoll:** used by no map.
 
-Not built: the gibs' bounce sounds (`shootsounds`, the material), as with the physics props' impacts.
+Not built: the gibs' bounce sounds (`shootsounds`, the material).
 
 ## func_breakable
 
 135 in 23 maps: windows, crates, glass, the observatory's stairs (`CBreakable`, `vampire.dll` `0x1010d3a0`). Code: `FuncBreakable` in `src/sim/props.cpp`; test: `tests/test_observatory.cpp`.
 
 - **`material`** 0 to 9: glass, wood, metal, flesh, cinder block, ceiling tile, computer, unbreakable glass, rocks, none. Anything else is wood; no key at all is glass (the handler, `0x1010d590`, sets only what it is given, and the entity starts zeroed). Unbreakable glass (7) never breaks.
-- **Health:** each blow, shot or blast takes its points off `health` (a blow's are its dice count, as for the props: [physics.md](physics.md#damage)), truncated to whole points. `OnHealthChanged` fires with what is left. At 0 or less it breaks, so `health 1` (97 of them) breaks at the first hit and `health 0` at any. The original has no hit sound, and no minimum damage.
+- **Health:** each blow, shot or blast takes its points off `health` (a blow's as for the props, a club's doubled: [physics.md](physics.md#damage)), truncated to whole points. `OnHealthChanged` fires with what is left. At 0 or less it breaks, so `health 1` (97 of them) breaks at the first hit and `health 0` at any. The original has no hit sound, and no minimum damage.
 - **`dmg_filter_name`:** a filter that refuses the attacker leaves it untouched.
 - **Spawnflag 1:** only `Break` and the health inputs break it.
 - **Inputs:** `Break` breaks it whatever its health. `SetHealth`, `AddHealth` and `RemoveHealth` change its health and break it at 0 or less. `SetDamageable` sets a value nothing reads (OpenBL takes it and does nothing).

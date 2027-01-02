@@ -14,6 +14,7 @@ namespace {
 
 constexpr std::size_t kMaxKeys = 1024; // A chain that loops is walked no farther.
 constexpr double kDue = 1e-6;
+constexpr double kPast = 1e-4; // A cut made ahead is left this far behind (0x10454024).
 
 const CameraKey* key_of(const World& world, EntityId id) {
     const auto* k = dynamic_cast<const CameraKey*>(world.entity(id));
@@ -105,7 +106,7 @@ std::optional<CameraKey::Sample> CameraKey::sample(const World& world, bool as_t
         return std::nullopt;
     }
     const auto at = [](const CameraKey& k) { return Sample{k.position(), k.fov_, k.roll_}; };
-    double t = (time - play.start) * kRate - pause_;
+    double t = time - play.start - pause_;
     if (t < 0) {
         return at(*this);
     }
@@ -148,26 +149,55 @@ std::optional<CameraKey::Sample> CameraKey::sample(const World& world, bool as_t
 
 std::vector<CameraKey::Step> CameraKey::schedule(const World& world, double start) const {
     std::vector<Step> steps;
-    // `t` on the track's time, the steps on the world's (kRate).
-    const auto at = [start](double t) { return start + t / kRate; };
-    steps.push_back({start, id(), 0});
+    const auto at = [start](double t) { return start + t; };
+    steps.push_back({start, id(), 0, false});
     double t = pause_;
     const CameraKey* cur = this;
     for (std::size_t n = 0; n < kMaxKeys; ++n) {
-        steps.push_back({at(t), cur->id(), 1});
         const CameraKey* next = key_of(world, cur->next_);
+        const bool cut = next && cur->travel_time(*next, distance(cur->position(), next->position())) <= 0;
+        steps.push_back({at(t), cur->id(), 1, cut});
         if (!next) {
             break;
         }
         const float dist = distance(cur->position(), next->position());
         const float T = std::max(cur->travel_time(*next, dist), 0.0f);
         // Two keys in one place: the next is reached at once, the time passes all the same.
-        steps.push_back({at(dist > 0 ? t + T : t), next->id(), 0});
+        steps.push_back({at(dist > 0 ? t + T : t), next->id(), 0, false});
         t += T + next->pause_;
         cur = next;
     }
-    steps.push_back({at(t), id(), 2});
+    steps.push_back({at(t), id(), 2, false});
     return steps;
+}
+
+bool CameraKey::has_cut(bool as_target) const {
+    const Play& play = plays_[as_target ? 1 : 0];
+    const auto made = play.steps.begin() + static_cast<std::ptrdiff_t>(std::min(play.fired, play.steps.size()));
+    return play.on && std::any_of(play.steps.begin(), made, [](const Step& s) { return s.cut; });
+}
+
+void CameraKey::cut_ahead(World& world, bool as_target) {
+    Play& play = plays_[as_target ? 1 : 0];
+    std::size_t i = play.fired;
+    if (play.on && i < play.steps.size() && play.steps[i].kind == 0) {
+        ++i; // On the way to the key.
+    }
+    if (!play.on || i >= play.steps.size() || !play.steps[i].cut) {
+        return;
+    }
+    // Only a move that is given its time, as none: two keys in one place
+    // are no cut here (0x100cc5ce, 0x100cc8ad).
+    const auto* key = key_of(world, play.steps[i].key);
+    const double left = play.steps[i].time - world.time();
+    if (!key || !key->time_control_ || left > kCutAhead) {
+        return;
+    }
+    play.start -= left + kPast;
+    for (std::size_t n = play.fired; n < play.steps.size(); ++n) {
+        play.steps[n].time -= left + kPast;
+    }
+    think(world);
 }
 
 void CameraKey::play(World& world, bool as_target) {

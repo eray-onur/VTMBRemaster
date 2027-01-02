@@ -143,6 +143,7 @@ Session::Map& Session::load(std::string_view name, const formats::KvNode* saved)
     }
     map->world = std::make_unique<sim::World>(*map->bsp, scripts_.get());
     map->world->set_rules(&rules_);
+    map->world->set_map_name(map->name);
     if (!group_rules_.empty()) {
         map->world->set_group_rules(&group_rules_, map->name);
     }

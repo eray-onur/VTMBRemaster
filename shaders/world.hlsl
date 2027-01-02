@@ -401,7 +401,7 @@ LightmapReads lightmap_reads(float2 lm, bool cubic) {
     return r;
 }
 
-// The original's bump basis (lightmappedgeneric_ps20): three directions in
+// The original's bump basis: three directions in
 // tangent space, one per directional lightmap.
 static const float3 kBumpBasis[3] = {
     float3(0.816497, 0.0, 0.57735),
@@ -495,7 +495,10 @@ void add_bumped_dynamic_lights(Luxels lux, float3 s, float3 t, float3 n, inout f
 // ceiling a channel at a time. It lights a face only from in front (the
 // original lights both sides), and what the walls round it let it reach
 // (light_walls_reach).
-static const float kLightCeiling = 4.5948;
+// The brightest a lightmap's luxel gets: the original turns light into its
+// 8-bit texel by a table of 1024 steps to 1, and stops at the 4091st
+// (MaterialSystem.dll 0x1000c4b7).
+static const float kLightCeiling = 4091.0 / 1024.0;
 // A light this far behind a face's plane still lights it (one just inside a wall).
 static const float kDynamicBehind = 8.0;
 
@@ -856,7 +859,7 @@ float4 ps_colour(VSOutput input, uint flags) {
             direction[2] *= k;
             const float3 n = bump.xyz;
             const float3 w = saturate(float3(dot(n, kBumpBasis[0]), dot(n, kBumpBasis[1]), dot(n, kBumpBasis[2])));
-            const float3 goal = pow(min(night_vision(flat_light), 4.5948), 1.0 / 2.2);
+            const float3 goal = pow(min(night_vision(flat_light), kLightCeiling), 1.0 / 2.2);
             const float3 mean = (direction[0] + direction[1] + direction[2]) / 3.0;
             // A channel none of the three has is left dark, as the original leaves it.
             const float3 correction = float3(mean.x > 0.0 ? goal.x / mean.x : 0.0, mean.y > 0.0 ? goal.y / mean.y : 0.0,
@@ -867,7 +870,7 @@ float4 ps_colour(VSOutput input, uint flags) {
             }
             light = pow(encoded_light / max(w.x + w.y + w.z, 1e-4), 2.2) * pc.light_scale;
         } else {
-            light = min(night_vision(shadowed), 4.5948) * pc.light_scale;
+            light = min(night_vision(shadowed), kLightCeiling) * pc.light_scale;
         }
         light = max(light, 0.0);
     }
@@ -896,7 +899,7 @@ float4 ps_colour(VSOutput input, uint flags) {
     if ((flags & kEnvmap) && (flags & kBump)) {
         // About the bumped normal, in the face's tangent frame (texture u, v,
         // normal). The normal map's alpha is the mask, whatever the material
-        // names, applied before the tint and contrast (lightmappedgeneric_ps20).
+        // names, applied before the tint and contrast.
         const float3 normal = bump.x * input.tangent_s + bump.y * input.tangent_t + bump.z * normalize(input.normal);
         const float4 tone = material_param(6);
         const float blur = envmap_blur(envmap, material_param(7).z, saturate(bump.a * max(tone.r, max(tone.g, tone.b))));

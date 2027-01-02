@@ -73,13 +73,15 @@ Between two corners the path is straight but not even: the place is `0.5s + 1.5s
 
 **A cut.** A key with `TimeControl` whose `MoveTime` is 0.05 s or less jumps to the next. Its little time is added to the next key's `Pause` if that has one, else to its own; both keys become corners. Cuts are common: `MoveTime` is 0 on 359 keys and 0.03 on 154.
 
-**The tracks run 2% fast.** In the original a chain's keys come at 0.980 of their times, while everything else keeps time: the I/O's delays, the scenes, the actors' animations, the sounds. OpenBL runs every chain at `CameraKey::kRate` (1.02) against the world's clock, and the outputs its keys fire come on the chain's time. The blends to and from the player's view keep the world's. Measured on footage of `sp_theatre` (`docs/gameplay_footages/1_Prologue part 1.mp4`, the Steam `vampire.dll` and `engine.dll`):
-- **The cuts:** 40 of them, over the Embrace and the courtroom, fall on `20.04 + 0.980·t` in the footage, `t` their keys' times on the map's schedule, give or take 0.2 s.
-- **The sounds:** the Embrace's music, whisper and scream (started by the trigger's delays) and 10 of the courtroom scenes' lines (LaCroix's, Nines') fall on `T + t`, without the 0.98, to 0.1%.
-- **The actors, against the camera, without the sound:** the Embrace's arm reaching for the wine glass comes 0.2 s early in the shot (8 s in); the stake blows come 0.8 s late (55 to 57 s in).
-- **What it changes:** at the nominal rate the courtroom's last cuts came 3 s after the lines they were cut for, and the Embrace's stake blows (and their blood, `stake_impact`) came while the camera was still on the doorway.
-- **Ming Xiao's ending** (`sp_endsequences_b`) fits it too: her animation puts her under the floor from 97.67 to 100.03 s, behind the shot of the player's face. At 1.02 that shot runs from 96.1 to 100.0 s; at the nominal rate it would start after she is gone, at 98, and end 2 s after she is back. The Unofficial Patch shortens it by a second, and she was missing for the first second of the next ([ORIGINAL_ISSUES.md](../ORIGINAL_ISSUES.md#developer-slips-in-code)).
-- **Why is not known.** The walk times itself from the engine's server clock (`IVEngineServer` slot `0x1dc`, `Time(false)`, `engine.dll` `0x2010acd0`: `sv.time`), the clock `gpGlobals->curtime`, and so the event queue, is copied from each frame (`0x200f7e40`). A 60th of a second taken as 17 ms is the same 2%, so a frame time rounded up to whole milliseconds may be the cause. If so, other frame rates give other speeds.
+<a id="cuts-come-early"></a>**Cuts come early.** Once the track in one role has made a cut, each walk of its chain (`vampire.dll` `0x100cc430`, every frame) asks the track in the other role where it will be a tenth of a second from now (`0x100cc6aa` to `0x100cc7f9`). If that is past a cut of the other's, the other cuts now, and its start is moved back by what was left and 0.0001 s, for good. So that both cut in the same frame, no doubt; but the two take turns at it, so nearly every cut comes up to 0.1 s early, and everything after it with it. What it adds up to depends on the cuts and the frame rate. OpenBL: `World::cut_cameras_together`, `CameraKey::cut_ahead`.
+
+- **Which cuts:** those of a key with `TimeControl` and no `MoveTime`, where the other track stands at the key or is on its way to it.
+- **Not on `sp_endsequences_b`:** its name is asked for (`0x100cc6d3`), and its tracks keep to their keys' times.
+- **Seen in the footage** of `sp_theatre` (`docs/gameplay_footages/1_Prologue part 1.mp4`): 40 cuts over the Embrace and the courtroom fall on `20.04 + 0.980·t`, `t` their keys' times, give or take 0.2 s, while the sounds, the lines and the actors keep time. This rule on the map's tracks gives 0.979 for both pairs, within 0.15 s, at 30, 60 and 100 frames a second, with nothing fitted.
+- **What it changes:** without it the courtroom's last cuts come 3 s after the lines they were cut for, and the Embrace's stake blows while the camera is still on the doorway.
+- **Until 2027-01-02** OpenBL ran every chain 2% fast instead, a number fitted to that footage, on every map. On `sp_endsequences_b` that was wrong, and by Ming Xiao's last shots two seconds out. (Of those, one key has [a slip of its own](../ORIGINAL_ISSUES.md#developer-slips-in-code), which OpenBL corrects.)
+
+Tests: "Camera tracks: once one has cut, the other's cuts come up to a tenth of a second early", and "Camera tracks integration: the Embrace's and the courtroom's cuts come as the original's footage has them", which plays both pairs of `sp_theatre` (0.982 and 0.978).
 
 ## Outputs
 
@@ -131,9 +133,7 @@ Code: the program (`cinebars`).
 - **A new track in a role cuts in.** The original fades from the old track to the new over the new one's `FromPlayerTime`. Only two tracks have one. (An NPC given with a `Fade...` input is crossed to, as above.)
 - **An NPC's head is its eyes' height standing,** 64 units over its feet. The original takes the place of the head's bone, so it follows a head that an animation lowers (a body falling). One map uses the head on NPCs that fall (`hw_asphole_1`).
 - **The crossing between targets is eased as the view's blend is** (`w²(3 − 2w)`). The original's curve for it is in `client.dll` and was not read.
-- **A target track that is not held at its end** stays as it is. Only a position track's end gives the camera back.
-- **On a cut in `sp_endsequences_b` the original moves the other track 0.1 s ahead,** so both cut in the same frame. OpenBL does not. That code (`client.dll` 0x100cc6aa to 0x100cc7f9) runs only when the map's name compares equal to `sp_endsequences_b` (0x100cc6d3). Other maps' tracks, such as `hw_jewelry_1`'s snuff film cameras, are sampled as they are in OpenBL, and their cut times are equal by design.
 
 ## Not built
 
-- The player input `RemoveCamera`, which restores over 1 s.
+- Half of the player input `RemoveCamera` (`0x10171f10`): with a position track playing it gives the camera back over 1 s. Otherwise it drops the conversation's shot, which OpenBL does. No map sends it.

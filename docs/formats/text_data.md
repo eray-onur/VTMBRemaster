@@ -24,7 +24,7 @@ These tables define the game's rules. Phase 2's data-driven registries are built
 | File(s) | Root key | Contents |
 |---|---|---|
 | `clandoc000.txt` | `ClanDataTables` | clans |
-| `npctemplate*.txt` (35) | `ClanDataTables` | NPC stat templates |
+| `npctemplate*.txt` (36) | `ClanDataTables` | NPC stat templates |
 | `disciplinetgt_000`–`004.txt` | `DisciplineTgtList` | discipline effects on targets |
 | `feats.txt` | `FeatData` | feats (skills) |
 | `stats.txt` | `StatData` | attributes, abilities, disciplines |

@@ -7,7 +7,7 @@
 **Spawn** (`0x1020f220`): at floor 1, unlocked. The `locked` key is overwritten there, so a map's `"locked" "1"` does nothing.
 
 **Inputs.**
-- `GotoFloor N` (`0x1020f3f0`): nothing while it moves or is locked. At floor N already, that floor's outputs again. Otherwise it sets off for floor N's height at its speed, firing `OnMoveStart` (the input's activator) and playing `startsound`; on arriving (`0x1020f6c0`) `stopsound`, then `OnReachFloorAny` and `OnReachFloorN` (`0x1020f700`), itself the activator.
+- `GotoFloor N` (`0x1020f3f0`): nothing while it moves or is locked. At floor N already, that floor's outputs again. Otherwise it sets off for floor N's height at its speed, firing `OnMoveStart` (the input's activator) and playing `startsound`; on arriving (`0x1020f6c0`) `OnReachFloorAny` and `OnReachFloorN` (`0x1020f700`), itself the activator, and a tenth of a second later `stopsound`.
 - `SnapToFloor N` (`0x1020f330`): there at once, no outputs.
 - `Lock`, `Unlock` (`0x1020f2c0`, `0x1020f2e0`).
 - `CallCurrentFloorOutputs` (`0x1020f300`): the current floor's outputs, not while moving.

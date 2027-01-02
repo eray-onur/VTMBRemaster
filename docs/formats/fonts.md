@@ -9,7 +9,7 @@ UI fonts are pre-rendered bitmap fonts in `materials/fonts/`, one file per face,
 | 0 | `i32` page count (1–9) |
 | 4 | `i32` offset of the footer |
 | 8 | `i32` 1 |
-| 12 | five `i32` size values; the second is the point size, the others look like ascent and line heights (not pinned down) |
+| 12 | five `i32` size values; the second is the ascent, the third the descent (together the size in the file's name in 103 of the 141 fonts) and the last the line height; the first and the fourth are not pinned down |
 | 32 | `i32` offset of the glyph table, always 292 |
 | 36 | 256 bytes: glyph index for each character code (unmapped characters point at a default glyph) |
 | 292 | 44-byte glyphs, up to the footer |
@@ -31,7 +31,7 @@ UI fonts are pre-rendered bitmap fonts in `materials/fonts/`, one file per face,
 
 **Page names.** The names stored after the page sizes are unreliable: a two-page font stores `…-page1` followed by a garbled `…-page2`. The page textures that exist always follow the `<font>-page<N>` pattern, which is evidently how the engine finds them. All 141 fonts have every page. **A page is a material, not a texture**: its `.vmt`'s `$basetexture` may be another font's page. The Unofficial Patch's sizes for tall screens are made so (`tahoma_28_500_000-page0.vmt` draws `Tahoma_25_500_000-page0`, and has no texture of its own). Until 2026-12-24 OpenBL read the texture by the page's name, so with the patch at 2560×1600 the dialogs had no text. A glyph is as tall as its bottom less its top; its share of the page gives the same in the original's fonts, but not on a borrowed page. A font none of whose pages can be read is passed over for the next nearest size.
 
-**Header.** In `vamp_dialog_base_15_900_000` the five values are 5, 12, 2, 12, 15: the last is the font's height (the scheme's `tall`), the second its ascent. The space maps to a placeholder glyph (the same as `.`).
+**Header.** In `vamp_dialog_base_15_900_000` the five values are 5, 12, 2, 12, 15: ascent 12, descent 2, line height 15. The line height equals the size in the file's name (the scheme's `tall`) here and in 22 other fonts; in 90 it is 1 to 3 more. The space maps to a placeholder glyph (the same as `.`).
 
 **Which font the UI uses** is decided by the UI scheme ([UI.md](../UI.md#drawing)).
 

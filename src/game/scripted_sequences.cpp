@@ -141,8 +141,8 @@ void ScriptedSequences::take_schedules(sim::World& world, NpcActions& actions, f
         }
         case 3:
             // Its enemy the goal (SetEnemy, its place known; 0x101a9a59).
-            // The player: the fight takes it. (NPCs fighting each other are
-            // not built.)
+            // The player: the fight takes it. (An NPC as the goal is not
+            // built here, though NPCs do fight each other.)
             if (world.player() && r.goal == world.player()->id()) {
                 provoked_.push_back(r.npc);
                 log_.push_back(from + ": " + who + " turns on the player");

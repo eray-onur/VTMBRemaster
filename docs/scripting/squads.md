@@ -19,7 +19,7 @@ Across the shipped maps, 944 entities name a squad. Most of them are:
 
 - **When made.** `ReadyNPC` puts an NPC in its `squadname`'s squad and makes the squad if there is none. Only classes whose `Spawn` adds `bits_CAP_SQUAD` (0x4000000) join:
   - `CNPC_VHuman`'s `Spawn` (`0x10384690`) adds the flag for every class built on it.
-  - The animals, the cameras, the dogs, Ming Xiao and his tentacle, the second Tzimisce creation, the runners and the zombies add it themselves.
+  - The animals, the cameras, the dogs, Ming Xiao and her tentacle, the second Tzimisce creation, the runners and the zombies add it themselves.
   - **Never join:** the pedestrians (`npc_VPedestrian`, `npc_VDialogPedestrian`), the first Tzimisce creation (`npc_VTzimisce`), werewolves, `CNPC_VGuard1`, hunters, rats, bat swarms, frenzy shadows, molemen, the Sheriff's swarm and the bosses' base. So the first creations in `hw_warrens_4`'s `final_squad`, `tz3` and `tz5` each fight alone.
   - `sim::squad_class` lists the joining classes.
 - **Names** match without case. A squad keeps the name it was made with.
@@ -40,7 +40,7 @@ Across the shipped maps, 944 entities name a squad. Most of them are:
   - Berserk and Bedlam: the hit's `DoFrenzy`, `0x102c5310` (the NPC hates the player, `D_LI 99` turned round, and frenzies).
   - In those cases the hit's end reconnects it (`0x101def94`, on flag 0x800000).
   - Being made [oblivious](#oblivious), until it is no longer.
-  - The Sheriff's ManBat (`npc_VManBat`, `la_ventruetower_3`) once cuts its minions off (`0x1038fc80`, below).
+  - The Sheriff's ManBat (`npc_VManBat`, `la_ventruetower_3`) cuts its minions off as it takes off and before each of its attacks (`0x1038fc80`), and reconnects them after (`0x1038fd40`; [sheriff.md](sheriff.md#the-bat-on-the-roof)).
 - **A squadmate is never an enemy.** `UpdateEnemyMemory` (`0x102709c0`) refuses an entity in the NPC's own squad. OpenBL's `NpcCombat` never takes a squadmate for a foe, and the Dominate and Presence target rules count one as a friend (`sim::discipline_targets`).
 - **`COND_SQUAD_SEE_ENEMY`** (0x31; set at `0x102b2787`, in `0x102b2730`): the NPC is in a squad and has an enemy, and the squad's memory saw that enemy within the last 0.2 s.
   - Schedules use it to break off a lone search: the troika's `_CHASE_ENEMY_LKP` and `_MELEE_ADVANCE_NR_LKP` interrupts.
@@ -143,9 +143,8 @@ OpenBL (`game::NpcComfort`, the list from `sim::DisciplineHit::comfort`; tests: 
 Each of these needs gameplay OpenBL has not built yet.
 
 - **A neutral member given an enemy.** `SquadNewEnemy` (`0x103161a0`) hands the enemy to every listed member that does not see it, whatever its disposition. What a neutral NPC does with it is not read ([cameras](cameras.md#leads-not-built)): `sp_giovanni_2a`'s `MainHall_Guards` and `sp_giovanni_3`'s `Zombies2` share a squad with a camera that hates the player.
-- **Other `SquadNewEnemy` callers.** Ming Xiao (`0x10397380`, from `0x1039777e` and `0x10397d72`) gives her enemy to a tentacle and passes it to her squad. The dog (`0x10374e50`), in no shipped map. Neither is built (the dog is, without this). (The ghoul croucher's, from its `GatherConditions`, is: [ghoul_crouchers.md](ghoul_crouchers.md#waking).)
+- **Other `SquadNewEnemy` callers.** Ming Xiao (`0x10397380`, from `0x1039777e` and `0x10397d72`) gives her enemy to a tentacle and passes it to her squad. OpenBL gives it to the tentacle ([ming_xiao.md](ming_xiao.md#the-severed-tentacle)), but does not pass it on. The dog (`0x10374e50`), in no shipped map, passes its own on; OpenBL's does not. (The ghoul croucher's, from its `GatherConditions`, is built: [ghoul_crouchers.md](ghoul_crouchers.md#waking).)
 - **Blocked doors.** A member that finds a door blocked (`m_hBlockedDoor`, +0x5d28; `m_hCondHitByDoor`, +0x5d2c) tells its squad, unless the squad has that door already (`0x1027de00`, `0x1027dfb0`: marks of 5 or 20 s). The squad keeps the door 15 s (+0x70 and +0x74; set at `0x10316660`, read at `0x103166b0`), and paths through it cost -2, impassable, to every member (`0x102984a0`); `0x102b7370` checks it for condition 0x59. OpenBL's NPCs open doors (`open_for`, `npc_walk`'s door ahead) but have no blocked door.
-- **The ManBat's minions** (`0x1038fc80`, from `0x1038cc61`): once, the Sheriff's ManBat (`npc_VManBat`, `la_ventruetower_3`) finds its living `ManBat_Minion`s, made by an `npc_maker` of `ManBat Squad`, gives each a relationship (`0x10332ca0`, disposition 2, priority 10) to the ManBat's +0x628c, and cuts it off from the squad. The ManBat's fight is not built.
 - **The grapple's oblivious hold** ([above](#oblivious)): `EnterGrappleState` makes an NPC oblivious, and no grapple's end undoes it, so an NPC fed on that lives would stay oblivious, out of its squad and senseless, for good. Unverified in play; OpenBL's feeding (`game::FeedAnimation`) and stealth kills hold their victims their own way.
 - **A script's `m_interruptable` changed while it holds its NPC** (`0x101a8890`, from `0x10274e30`, called at `0x1029b69f` and `0x10357842`): the caller is not identified.
 - **Hearing.** Whether the troika's listening (not read) writes the enemy memory, as a blow does (below).

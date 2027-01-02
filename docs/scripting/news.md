@@ -39,13 +39,14 @@ So a main story comes A times in A + B + 1. Each list goes round in order from i
 
 ## The TV
 
-Each map wires the same parts:
+The five maps wire much the same parts:
 
-- **At map load,** a `logic_auto` sends `newscaster` `SetFakeSilence 1` and `SetSoundOverrideEnt tv_prop`.
-- **The TV's `func_button`** (spawnflags 1057, `soundgroup` tv) is pressed in and out. It is a toggle (spawnflag 32) that stays in (`wait` -1), so each use turns it the other way (`CBaseButton::ButtonUse`, `vampire.dll` `0x100c9250`), with its group's switch `on` or `off`:
-  - `OnIn` sends `SetFakeSilence 0` and `tv_screen` `ScriptUnhide`. In the pawnshop it also sends `SetSoundOverrideEnt tv_prop`.
+- **At map load,** a `logic_auto` sends `newscaster` `SetFakeSilence 1` and, but in `la_skyline_1`, `SetSoundOverrideEnt tv_prop`.
+- **The TV's `func_button`** (spawnflags 1057; `soundgroup` `tv` in the pawnshop, `small_metal_switch` in the others) is pressed in and out. It is a toggle (spawnflag 32) that stays in (`wait` -1), so each use turns it the other way (`CBaseButton::ButtonUse`, `vampire.dll` `0x100c9250`), with its group's switch `on` or `off`:
+  - `OnIn` sends `SetFakeSilence 0` and `tv_screen` `ScriptUnhide`. In `sm_pawnshop_1` and `sm_apartment_1` it also sends `SetSoundOverrideEnt tv_prop`; in `la_skyline_1` `OnPressed` does.
   - `OnOut` sends `SetFakeSilence 1` and `ScriptHide`.
-- **`tv_screen`** is a `func_monitor` that starts hidden and shows the `point_camera` `news_camera` ([RENDERING.md](../RENDERING.md#monitors-func_monitor--point_camera)).
+  - `la_empire_2` has the two the other way round, as its TV starts on.
+- **`tv_screen`** is a `func_monitor` that starts hidden (but in `la_empire_2`) and shows the `point_camera` `news_camera` ([RENDERING.md](../RENDERING.md#monitors-func_monitor--point_camera)).
 
 Only the main view's PVS used to pose characters, so the newscaster, seen through the camera alone, stood on the TV in his bind pose. Monitors now count as views for posing.
 

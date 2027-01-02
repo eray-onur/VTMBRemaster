@@ -29,13 +29,13 @@ The map marks it with hint nodes:
 
 ## Who does what
 
-The blade's brother is brother 0, the claw's brother 1 (their `NPCInit`s). **Only the blade's leaps and teleports of his own accord**, and he sets off the united attack's blast. The claw's fights hand to hand, and both throw from ledges and teleport when they cannot reach the player. OpenBL tells them apart by their class too, not by what their weapon's file names: the Unofficial Patch's leaves the claws' `anim_prefix` empty ([melee.md](melee.md#the-second-weapon)).
+The blade's brother is brother 0, the claw's brother 1 (their `NPCInit`s). **Only the blade's leaps and teleports of his own accord**, and he sets off the united attack's blast. The claw's fights hand to hand and throws nothing. Both teleport when they cannot reach the player. OpenBL tells them apart by their class too, not by what their weapon's file names: the Unofficial Patch's leaves the claws' `anim_prefix` empty ([melee.md](melee.md#the-second-weapon)).
 
 Each time a schedule of his ends, a brother chooses, in this order (`SelectSchedule`):
 
 1. **The united attack**, if the other lives, 30 s have passed since the last, and either has lost half his health.
 2. **The jump attack** (the blade's): a leap to a ledge of the gallery to throw an energy ball from. It is due unless either brother landed on the gallery in the last 16 s, and only with neither he nor the player outside the arena. With no ledge the way to which is clear, he teleports instead, and the attack is due still.
-3. **The teleport** (the blade's), if he has lost a tenth of his health since his last, or the player has kept him in front of them, within 150 units on their level and within 70 degrees of their facing, for 21 s (7 with the other brother dead).
+3. **The teleport** (the blade's), if he has lost a tenth of his health since his last, or the player has kept him in front of them, within 150 units on their level and within 70 degrees of their facing, for 21 s with the other brother alive. Left alone he is never faced out of his place: the other brother is asked for first (`0x1036cb34`), and the 7 s the original has for a brother alone are never reached. (OpenBL used them until 2027-01-02.)
 4. **The super jump**, for either, when he has no way to the player: one of the two in the pit and the other on the gallery (`IsUnreachable`). A way that is not clear is teleported instead. So a brother comes down from his ledge.
 
 Otherwise he fights hand to hand, by his own choice of the melee's schedules (`SelectScheduleMeleeCombat`, `0x1036d800`; [melee.md](melee.md#with-a-place)): he dodges, attacks when an attack of his fits the distance (the blade's reach from 33 to 233 units, the claw's from 35 to 213: [the attack an NPC makes](melee.md#the-attack-an-npc-makes)), moves about a player in reach he cannot strike yet, teleports when too far to strike with his brother between him and the player, and else runs up (from 100 units or more) or closes in. He does not step back, kick or block, and never gives up his place: with two places in a melee and two brothers, neither ever waits for the other.

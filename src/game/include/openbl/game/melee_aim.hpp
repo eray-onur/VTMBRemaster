@@ -4,7 +4,7 @@
 // (docs/scripting/melee.md#attacks-that-find-their-target): an attack turns
 // to an enemy about where the view looks or a strafe key points, and steps a
 // little further to one just out of its reach. The original's face where the
-// view looks (cl_meleefaceattack 1), and so do these with no enemy about.
+// view looks, and so do these with no enemy about.
 
 #include "openbl/formats/bsp.hpp"
 #include "openbl/game/melee.hpp"

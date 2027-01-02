@@ -7,7 +7,7 @@ A model is split across several files:
 | `.mdl` | Header, bones, textures, skins, body parts, models, meshes, **and the vertex data** |
 | `.dx80.vtx` | Triangle lists per mesh and level of detail (LOD), for DirectX 8+ hardware |
 | `.dx7_2bone.vtx` | The same, regrouped for 2-bone skinning hardware |
-| `.phy` | Collision and ragdoll data (not yet decoded) |
+| `.phy` | Collision and ragdoll data ([physics.md](physics.md)) |
 
 These are Troika's own versions: `.mdl` version **2531** and `.vtx` version **107**. The structure is related to Valve's 2003-era studio model format, but the sizes and fields differ. There is no `.vvd`: vertices live in the `.mdl`.
 
@@ -37,7 +37,7 @@ All integers are little-endian. "rel" means an offset relative to the start of t
 | 0x134 | `i32, i32, i32` | skin reference count, skin family count, skin table offset (`i16[families][refs]`) |
 | 0x140 | `i32, i32` | body part count, offset |
 | 0x148 | `i32, i32` | attachment count, offset (60 bytes each) |
-| 0x150 | `i32, i32` | always 0 |
+| 0x150 | `i32, i32` | a count, always 0, and an offset |
 | 0x158 | `i32, i32` | flex count, offset (4 bytes each: name, rel) |
 | 0x160 | `i32, i32` | flex controller count, offset (20 bytes each) |
 | 0x168 | `i32, i32` | flex rule count, offset (12 bytes each, followed by their ops) |
@@ -158,7 +158,7 @@ The arrays:
 
 The layout is fully sized and cross-checked, and what StudioRender does with each field is read from its code ([ANIMATION.md](../ANIMATION.md#cloth)); only the LOD data is left undecoded.
 
-**Hitbox set** (12 bytes): `i32 name (rel)` (`default` on every model but one vehicle with six), `i32 count`, `i32 offset (rel)`. **Hitbox** (32 bytes): `i32 bone`, `i32 group`, `f32 min[3]`, `f32 max[3]` in the bone's space. Groups follow the body: 0 generic, 1 head, 2 chest, 3 stomach, 4/5 left/right arm, 6/7 left/right leg (8 and 9 appear 11 times each). 12,705 hitboxes, all with valid bones and boxes.
+**Hitbox set** (12 bytes): `i32 name (rel)` (`default` on every model but Ming Xiao's, whose seven sets are `Body`, `FrontLeft`, `FrontRight`, `MidLeft`, `MidRight`, `BackLeft` and `BackRight`), `i32 count`, `i32 offset (rel)`. **Hitbox** (32 bytes): `i32 bone`, `i32 group`, `f32 min[3]`, `f32 max[3]` in the bone's space. Groups follow the body: 0 generic, 1 head, 2 chest, 3 stomach, 4/5 left/right arm, 6/7 left/right leg (8 and 9 appear 11 times each). 12,705 hitboxes, all with valid bones and boxes.
 
 **Attachment** (60 bytes): `i32 name (rel)` (`mouth`, `eyes`, `muzzleflash`, `camera_position`, `placementOrigin`, numbers), `i32 flags`, `i32 bone`, `f32 local[3][4]` relative to the bone. 1,137 attachments.
 
@@ -186,7 +186,7 @@ The units were measured, not assumed:
 
 **Mouth** (20 bytes): `i32 bone`, `f32 forward[3]` (0, −1, 0), `i32 flex`.
 
-**IK chain** (16 bytes): `i32 name (rel)`, `i32 link type` (0), `i32 link count`, `i32 link offset (rel)`. **IK link** (28 bytes): `i32 bone`, two `f32[3]` (zero in every file). The 206 character models each have `rhand`, `lhand`, `rfoot` and `lfoot`, with three links (upper arm, forearm, hand).
+**IK chain** (16 bytes): `i32 name (rel)`, `i32 link type` (0), `i32 link count`, `i32 link offset (rel)`. **IK link** (28 bytes): `i32 bone`, two `f32[3]` (zero in every file). 201 models have them: `rhand`, `lhand`, `rfoot` and `lfoot` (twice over in 5 of them), with three links (upper arm, forearm, hand).
 
 **Bone chain** (28 bytes): `i32 bone`, `i32 end bone`, `f32` (60, 30 or 9; `client.dll` never reads it), `f32 gravity`, `f32 damping`, `f32 spring`, `f32 max angle` (degrees). The game's code calls them physics chains. Each is a run of dangling bones that `client.dll` simulates after posing the skeleton ([ANIMATION.md](../ANIMATION.md#bone-chains)). The run starts at its bone and goes on through each bone whose parent is the last one taken. An end bone would instead take the path up from it, but it is −1 in all 474 chains of the 85 models that have them: hair (the male Gangrel's twelve dreads), ears, breasts, coat tails, wings, tentacles, Andrei's spikes, the werewolf's mane. The manbat has the most, 25.
 
@@ -310,9 +310,10 @@ Blend grids step evenly from the start to the end value. Andrei's `run` blends `
 | 2070, 2071 | 36 | `Bip01 L MainTenticleRoot` | a physics chain (cloth) off and on by its root bone (Ming Xiao's tentacles regrowing: [scripting/ming_xiao.md](../scripting/ming_xiao.md#the-regrowth)) |
 | 4005 | — | a number | sets the model's body group (`CBaseAnimating`, `0x6f0`) |
 | 4020 | 2 | `Thaumaturgy_Purge` | a targeted power's callback: the victim's hit table's `OnCallback` (`CVTgt_DisciplineFXMgr_t`; [disciplines.md](../scripting/disciplines.md#callbacks)) |
-| 1003 | 26 | `1`..`3` | fires the entity's numbered animation output (a monster class's table at `0x730`; not built); 1005 (1 use) `MX_CHARGE_ROAR` a sound |
-| 3030–3044 | — | — | the weapon in its hands fires (`CBaseCombatCharacter::HandleAnimEvent` passes 3000–3999 to the weapon, `0x1032e2dd`; the guns' `Operator_HandleAnimEvent`, `0x10238160`, fires on these): `submachinegun_attack`'s 3031 at cycle 0. OpenBL fires these only for an NPC that is not fighting (the tutorial raid's scripted gunmen: `NpcCombat::stray_shot`, its gun's `attack_npc` sound and an impact straight ahead); a fighter's shots are `NpcCombat::shoot`'s |
-| 2022, 2060, 2100, 2101, 2006, 2021, 2040, other 3001–3200 | 180 | `-22`, `Exhale 1.0 0.25 0.75` | knockback and breathing details, monsters' attack frames (OpenBL's melee uses the hit windows instead) |
+| 1003 | 26 | `1`..`3` | fires the numbered animation output of the entity's script, hint or place (`0x10274e30`; [scripted_sequences.md](../scripting/scripted_sequences.md#onscriptevent)); 1005 (1 use) `MX_CHARGE_ROAR` a sound |
+| 1–9 | 35 | — | monsters' own (the Sheriff's bat, the Gargoyle and the first Tzimisce creation among them) |
+| 3030–3044 | 105 | — | the weapon in its hands fires (`CBaseCombatCharacter::HandleAnimEvent` passes 3000–3999 to the weapon, `0x1032e2dd`; the guns' `Operator_HandleAnimEvent`, `0x10238160`, fires on these): `submachinegun_attack`'s 3031 at cycle 0. OpenBL fires these only for an NPC that is not fighting (the tutorial raid's scripted gunmen: `NpcCombat::stray_shot`, its gun's `attack_npc` sound and an impact straight ahead); a fighter's shots are `NpcCombat::shoot`'s |
+| 2022, 2060, 2100, 2101, 2006, 2021, 2040, other 3001–3200 | 95 | `-22`, `Exhale 1.0 0.25 0.75` | knockback and breathing details, monsters' attack frames (OpenBL's melee uses the hit windows instead) |
 | 5001, 5003, 5011, 5013, 5021, 5023 (and 5031, 5033) | 146 | `4`, `0` | a gun's muzzle flash (`client.dll` `0x1009c970`, the weapon's model; `0x10099c00`, the view model's): at the weapon model's first attachment (5001, 5003), its second (5011, 5013), third (5021, 5023) or fourth (5031, 5033), by number (the table at `0x1009ccd0`), with smoke for those ending in 1. The first is the muzzle on every gun held in hand, named `0`, `muzzleflash` or `muzzle`. (Until 2026-12-31 this table had the ids at each other's attachments: 5003 flashed at the second, on the machine pistols the shell port by the hand, and smoked.) The emitters are the item's `muzzleflash_particle` and `muzzlesmoke_particle` (the view model's `viewmuzzleflash_particle`, `viewmuzzlesmoke_particle`; 7 items name them: `W_ThirtyEight_Emitter`, `W_SuperShotgun_Emitter`...), else `MuzzleFlash_Emitter`. The options (`4`) are not read. `CharacterRenderer::attachment_frame`; the program's `muzzle_flash` |
 | 6001–6004, 6011–6014 | 57 | `0`, `2 3`, `4` | a weapon's shells and clips thrown out ([below](#shells-and-clips)); 6003, 6004, 6011, 6012 and 6014 are handled but never used |
 | 5101, 5102 | 4 | `3` | the model's body group of that number set to its second (5101) or first (5102) model: `CL_EVENT_HIDE_BODYGROUP` and `CL_EVENT_SHOW_BODYGROUP` (`client.dll` `0x10093891`, `0x100938bb`; the names in `vampire.dll`, `0x1008caf0`). Only the Anaconda's two reloads have them, for its speedloader, and its view model has one body part, no fourth: `SetBodygroup` (`0x100965d0`) refuses the number, so they do nothing. Nothing to build |
@@ -371,7 +372,7 @@ OpenBL collects the events every character's sequence crosses each frame (`Chara
 - **Position** components are **offsets from the bind position**: `bone.position[c] + value × bone.position_scale[c]` (bone +0x3c, 1/256 on characters).
 - A channel that is not stored keeps the bind value.
 
-**Bone flags** (bone +0x88). The word is mostly a usage mask: bits `0x4`–`0x8000` mark what uses the bone, and the client's bone cache tests them (`0xfffc`, `client.dll` `0x1008b770`). Typical values are `0xfffc` for the spine and arms, `0x7fc` for a head, and `0x70` or `0x10` for fingers. Bit `0x2` is set on every `BipNN Spine1` bone (525 bones in all) and on nothing else.
+**Bone flags** (bone +0x88). The word is mostly a usage mask: bits `0x4`–`0x8000` mark what uses the bone, and the client's bone cache tests them (`0xfffc`, `client.dll` `0x1008b770`). Typical values are `0xfffc` for the spine and arms, `0x7fc` for a head, and `0x70` or `0x10` for fingers. Bit `0x2` is set on 525 bones, all of them `BipNN Spine1`. Some 250 `Spine1` bones are without it (rats, dogs, Tzimisce creations, Ming Xiao, gibs and some NPCs).
 
 **Bit `0x2`: the rotation is the model's own.** The bone chain (`client.dll` `0x1008a8e0`, the test at `0x1008a9f9`) builds a flagged bone's rotation as the root transform times the bone's local rotation. The root transform is the matrix it also uses for bones with no parent: `AngleMatrix` of the entity's angles and origin. The flagged bone's position still chains through its parent. A second copy of the chain at `0x1008a4d0` (reached only from itself) does the same.
 
@@ -388,7 +389,7 @@ Test: `tests/test_mdl.cpp`.
 
 **Facing and movement conventions.** In animation space a character faces **+x**. The root motion of the 8-way `walk` blend on `move_yaw` shows it: `walk_0` moves along +x, `walk_90` along −y, `walk_270` along +y. So `move_yaw` is the heading of the movement relative to facing, positive clockwise seen from above. The cop posed in `walk_180` faces +x (by the direction of his feet) while moving along −x: a backpedal. The *bind* pose faces −y instead, 90° away; that is the offset noted earlier. Every rendered character is animated, so a renderer only rotates model +x to the entity's yaw.
 
-**Not yet decoded:** the +660 float block and the meaning of the unknown melee fields. No IK data has been found; if the format has any, it is in one of the unknown fields.
+**Not yet decoded:** the meaning of the unknown melee fields.
 
 ## `.vtx` layout
 

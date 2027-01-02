@@ -1,6 +1,6 @@
 # Python scripts (`python/`)
 
-The game's level logic is Python: one module per area (`santamonica`, `chinatown`, `hollywood`, …), plus `vamputil` (shared helpers), `levelscript`, and copies of two standard library modules (`lib/random`, `lib/string`). Dialogue conditions and actions (`.dlg`), entity outputs and choreography events also hold short Python snippets that run in the same interpreter.
+The game's level logic is Python: one module per area (`santamonica`, `chinatown`, `hollywood`, …), plus `vamputil` (shared helpers), `levelscript`, and copies of five standard library modules (`copy_reg`, `pickle`, `random`, `string` and `types`, in `lib`). Dialogue conditions and actions (`.dlg`), entity outputs and choreography events also hold short Python snippets that run in the same interpreter.
 
 ## Version
 

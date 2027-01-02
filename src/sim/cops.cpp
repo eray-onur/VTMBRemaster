@@ -16,6 +16,14 @@ Entity* events_world(World& world) {
     return ids.empty() ? nullptr : world.entity(ids.front());
 }
 
+// The map's own keys copwaitarea and copwaitgrace: worldspawn's (CWorld's
+// +0x4a0 and +0x4a4, which the response reads at 0x1017ef66), where the 23
+// maps with a wait area have them.
+const Entity* worldspawn(World& world) {
+    const auto ids = world.find_by_class("worldspawn");
+    return ids.empty() ? nullptr : world.entity(ids.front());
+}
+
 } // namespace
 
 void CopResponse::fire(World& world, std::string_view output, std::string_view parameter) {
@@ -68,13 +76,12 @@ void CopResponse::respond(World& world, int level, EntityId npc, const formats::
         grace_level_ = level;
         grace_until_ = now + kGraceSeconds;
     }
-    Entity* events = events_world(world);
-    if (events && events->number("copwaitarea") != 0) {
+    if (const Entity* map = worldspawn(world); map && map->number("copwaitarea") != 0) {
         // A wait area: the map's cops come in copwaitgrace seconds (the
         // scripts and triggers spawn them); told once.
         if (!coming_) {
             coming_ = true;
-            const float grace = events->number("copwaitgrace", 0.0f);
+            const float grace = map->number("copwaitgrace", 0.0f);
             if (grace != 0.0f) {
                 fire(world, "OnCopsComing");
             }

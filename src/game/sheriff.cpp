@@ -522,14 +522,14 @@ void ManBat::set_flying(sim::World& world, sim::ManBatState& s, bool flying) {
 
 void ManBat::scare_minions(sim::World& world, sim::ManBatState& s) {
     // ScareMinions (0x1038fc80): every living ManBat_Minion fears his enemy
-    // and is made oblivious.
+    // and is cut off from its squad (0x1026d050). It goes on sensing.
     if (std::exchange(s.minions_scared, true)) {
         return;
     }
     for (const sim::EntityId id : world.find_by_name("ManBat_Minion")) {
         if (auto* npc = dynamic_cast<sim::Npc*>(world.entity(id)); npc && alive(world, id)) {
             npc->set_value("player_reaction", "D_FR 10");
-            npc->make_oblivious(world, false);
+            world.squads().disconnect(id);
             scared_.push_back(id);
         }
     }
@@ -537,7 +537,7 @@ void ManBat::scare_minions(sim::World& world, sim::ManBatState& s) {
 }
 
 void ManBat::rouse_minions(sim::World& world, sim::ManBatState& s) {
-    // RouseMinions (0x1038fd40): awake again, hating it, and in their fight
+    // RouseMinions (0x1038fd40): in their squad again, hating it, and in their fight
     // at once: 0x102ae840 puts each in the combat state and has it choose
     // its schedule anew, whatever it was at (take_roused).
     if (!std::exchange(s.minions_scared, false)) {
@@ -545,7 +545,7 @@ void ManBat::rouse_minions(sim::World& world, sim::ManBatState& s) {
     }
     for (const sim::EntityId id : world.find_by_name("ManBat_Minion")) {
         if (auto* npc = dynamic_cast<sim::Npc*>(world.entity(id)); npc && alive(world, id)) {
-            npc->make_not_oblivious(world, false);
+            world.squads().reconnect(id);
             npc->set_value("player_reaction", "D_HT 10");
             roused_.push_back(id);
         }
@@ -935,12 +935,15 @@ void ManBat::begin(sim::World& world, NpcActions& actions, sim::ManBatState& s, 
 
 void ManBat::select(sim::World& world, NpcActions& actions, sim::ManBatState& s, const sim::Player& player,
                     float time, std::mt19937& rng) {
-    // SelectSchedule (0x1038e340).
+    // SelectSchedule (0x1038e340). Taking off, and after an attack broken
+    // off or a stun, he begins at "ManBat 1" again (+0x6674).
     if (!s.flying) {
+        s.node = 0;
         begin(world, actions, s, Sched::FlyStart, time);
         return;
     }
     if (std::exchange(continue_, false) || player.dead()) {
+        s.node = 0;
         begin(world, actions, s, Sched::FlyContinue, time); // An attack not over (his state not 0).
         return;
     }

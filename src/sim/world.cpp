@@ -935,6 +935,7 @@ void World::advance(double seconds) {
         camera_cross_.reset();
         touch();
     }
+    cut_cameras_together();
     physics_.shove_by_npcs(*this, seconds);
     physics_.set_in_fight(last_combat_ && time_ - *last_combat_ < 5.0);
     physics_.advance(*this, seconds);
@@ -1351,6 +1352,20 @@ float World::camera_weight() const {
         w = camera_restore_->from * std::clamp(left, 0.0f, 1.0f);
     }
     return w;
+}
+
+void World::cut_cameras_together() {
+    // One map's tracks keep to their own times (0x100cc6d3).
+    if (iequals(map_name_, "sp_endsequences_b")) {
+        return;
+    }
+    for (const std::size_t role : {std::size_t{1}, std::size_t{0}}) {
+        const auto* track = dynamic_cast<const CameraKey*>(entity(camera_[role].track));
+        auto* other = dynamic_cast<CameraKey*>(entity(camera_[1 - role].track));
+        if (track && other && track->has_cut(role == 1)) {
+            other->cut_ahead(*this, role == 0);
+        }
+    }
 }
 
 bool World::camera_track_running() const {

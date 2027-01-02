@@ -7,7 +7,7 @@
 // debug_response_timer_min..max seconds (5 to 7.5) becomes the response
 // (0x1017ee80): one cop fewer than the act's level, at least one, unless an
 // act of that level or higher was answered within debug_cop_grace_time (30
-// s). In a cop wait area (events_world's copwaitarea: the shops and
+// s). In a cop wait area (worldspawn's copwaitarea: the shops and
 // apartments) nothing is spawned: events_world fires OnCopsOutside with the
 // copwaitgrace and OnCopsComing, and the map does the rest; elsewhere the
 // npc_maker named CopGenerator makes them (the hubs). Cops chasing the

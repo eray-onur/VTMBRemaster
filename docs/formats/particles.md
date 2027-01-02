@@ -52,9 +52,9 @@ Until 2026-12-28 OpenBL read curves by rules inferred from the data: one draw a 
 
 ## Properties
 
-The most common keys, with their probable meaning from names and values. All unconfirmed.
+The most common keys, with their meaning in short. What the shipped template and the code say of them is in [PARTICLES.md](../PARTICLES.md).
 
-| Key | Uses | Probable meaning |
+| Key | Uses | Meaning |
 |---|---|---|
 | `frames`, `fps`, `min_frames`, `max_frames` | 1,277, 205, 93, 155 | lifetime in frames, and frame rate |
 | `sprite`, `normal` | 1,034, 33 | image; normal map for refracting effects |
@@ -82,4 +82,4 @@ OpenBL: `particles::Definition::collide_vdecals`, `particles::decal_range` (*inf
 ## Still open
 
 - **Simulation and rendering** in OpenBL: done, see [PARTICLES.md](../PARTICLES.md).
-- **Confirming the semantics** against captures from the original: units of the speeds, blending (additive or alpha), and sorting. The curves' timing and draws are read from the code ([above](#values)) and not seen running.
+- **Confirming the semantics** against captures from the original. The curves' timing and draws are read from the code ([above](#values)) and not seen running.

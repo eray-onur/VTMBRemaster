@@ -52,16 +52,16 @@ The stat parser keeps the first two tokens and throws the rest away, so only the
 | `downtown la/prince1.dlg` 674, 934, 963, 1059; `prince2.dlg` 294, 573, 1223 | `G.Prince_Hardwarn == 0 pc.masquerade == 4` (no `and`) | LaCroix's "hard warning" Auto-Link at Masquerade 4 never fires. The conversation falls through to Auto-End. UP rewrites these. |
 | `main characters/jack.dlg` 1832, 1833 | `Humanity >= 5` / `Humanity <= 4` | Stat tests whose value is `atoi(">=")` = 0 and `atoi("<=")` = 0, so both are "Humanity at least 0" and **both** answers about the hunter show, whatever the Humanity. UP: `Humanity 5`/`Humanity -5`. |
 | `hollywood/romero.dlg` 539 | `Persuasion >= 4 & IsClan(pc,"Malkavian")` | The left side is "Persuasion at least 0" (`atoi(">=")`), so the Persuasion 4 requirement is lost: any Malkavian gets the option. |
-| `main characters/mingxiao.dlg` 143 | `(perception -4 or intelligence -3) & G.Ming_Human == 0` | NameError, so the option is hidden. UP replaces it. |
+| `main characters/mingxiao.dlg` 143 | `(perception -4 or intelligence -3) & G.Ming_Human == 0` | Python on both sides of the `&`, so never offered (as `damsel.dlg` 314 below). UP replaces it. |
 | `hollywood/vv.dlg` 794, 796, 797 | `G.Isaac_Quest == 1; G.Velvet_Snuff == 0` and similar (`;` inside an eval) | VV's "snuff film", "Ash" and "Isaac" topics never appear. UP fixes. |
 | `main characters/caine.dlg` 295 | `IsClan(pc,"Ventrue"); pc.CurrentMoney() >= 10` | The Ventrue "ten bucks" tip is never offered. UP fixes. |
 | `santa monica/vandal.dlg` 72 | field is `"Haggle 3; pc.CurrentMoney() >= 100⏎"` (CSV quotes and a line break) | The line break makes the original's reader slip a column: the condition read is `81`, which always holds, so "I'll give you $100…" is always offered, money or not. OpenBL reads the cell as written: `Haggle 3` (the `;` and the money check ignored, as the original would). UP fixes. |
-| `santa monica/doll1.dlg`-`doll4.dlg` 122-125 | cells with line breaks (CSV quotes) | The original's reader slips a column and loses the action `npc.SetRelationship("player D_FR 5")`: the dolls never turn fearful. OpenBL reads the cells as written. |
-| `santa monica/damsel.dlg` 314, 315 | `Python & Python` | A condition keeps one Python text, the second side's; with no stat test, `&` fails: never offered ([dialogue.md](formats/dialogue.md)). |
+| `generic/doll1.dlg`-`doll4.dlg` 122-125 | cells with line breaks (CSV quotes) | The original's reader slips a column and loses the action `npc.SetRelationship("player D_FR 5")`: the dolls never turn fearful. OpenBL reads the cells as written. |
+| `downtown la/damsel.dlg` 314, 315 | `Python & Python` | A condition keeps one Python text, the second side's; with no stat test, `&` fails: never offered ([dialogue.md](formats/dialogue.md)). |
 | `main characters/nines.dlg` 363; `ash.dlg` 13, 73, 83; `caine.dlg` 445 | `Python \| Python` | Only the right side is tested: Nines's 363 (`IsClan(pc,"Toreador")\|IsClan(pc,"Malkavian")`) is offered to a Malkavian, never a Toreador. |
-| `santa monica/vandal.dlg` 163 (row 164) | `G.Vandal_Please < = 5 & G. Vandal_Please >= 3` | The left side is a syntax error. With `Vandal_Please` at 3-5, none of the three Auto-Links after line 161 is valid: 162 needs `==6`, 164 needs `<3`. The intended 181 branch is unreachable and the talk has no exit. UP fixes. |
+| `santa monica/vandal.dlg` 163 (row 164) | `G.Vandal_Please < = 5 & G. Vandal_Please >= 3` | Python on both sides of the `&` never holds (and the left side is a syntax error). With `Vandal_Please` at 3-5, none of the three Auto-Links after line 161 is valid: 162 needs `==6`, 164 needs `<3`. The intended 181 branch is unreachable and the talk has no exit. UP fixes. |
 | `giovanni/mira.dlg` 262 | `Persuasion 10 & G.Mira_Hidden = 1` (an assignment) | Never offered. UP: `==`. |
-| `downtown la/boris.dlg` 75 | `Seduction 4 & Not IsMale(pc)` (capital `Not`), and the row has **no text** | Never offered: a row with no text is no line to the original at all ([dialogue.md](formats/dialogue.md)), whatever its condition. The same goes for the 97 rows left with only a Malkavian text when their lines were cut (`main characters/jack.dlg` 335 "May I mine your gray matter?", 336 "I am no longer here."). |
+| `downtown la/boris.dlg` 75 | `Seduction 4 & Not IsMale(pc)` (capital `Not`), and the row has **only its female text** | Never offered: a row whose first text is empty is no line to the original at all ([dialogue.md](formats/dialogue.md)), whatever its condition. The same goes for the 97 rows left with only a Malkavian text when their lines were cut (`main characters/jack.dlg` 335 "May I mine your gray matter?", 336 "I am no longer here."). |
 | `santa monica/trip.dlg` 140 | `... or IsClan(pc,"Nosferatu") or Trip_Name == 0` | `Trip_Name` lacks `G.`. For a female, non-Nosferatu PC with Seduction ≥3, every earlier test is false, so NameError makes the "Forget it" exit disappear. Likely. |
 
 ### 1.4 G-flag names spelled differently where they are set and tested. Confirmed (UP renames all but the last two)
@@ -105,7 +105,7 @@ Each one keeps a branch permanently on or permanently off.
 
 ### 1.7 Actions that silently fail
 - **`santa monica/arthur.dlg` 301**: `pc.SetQuest("Arthur Knox", 5) and pc.MoneyAdd( 100 )`. `SetQuest` returns `None`, so `MoneyAdd` never runs and Arthur's promised $100 is not paid. Quest state 5 has `"AwardMoney" "201"`, which may pay something. Confirmed (UP: `; pc.MoneyAdd(200)`).
-- **`generic/doll1.dlg`–`doll4.dlg` rows 122-129**: the action field is a spreadsheet-escaped cell, `"⏎npc.SetRelationship(""player D_FR 5"")"`, which is a syntax error. The blood doll is never made friendly after the Nosferatu greeting (row 121, "Huh? AAH!"). Confirmed (UP fixes).
+- **`generic/doll1.dlg`–`doll4.dlg` 122-125**: the action field is a spreadsheet-escaped cell, `"⏎npc.SetRelationship(""player D_FR 5"")"`, which the original's reader loses (1.3). `D_FR` is fear: the blood doll was meant to be afraid of the Nosferatu from then on (after 121, "Huh? AAH!"), and is not. Confirmed (UP fixes).
 - **`giovanni/christopher.dlg` 261**: `pc.GiveItem("item_g_ring_03")`. The item file is `vdata/items/item_g_ring03.txt`; no `item_g_ring_03` exists. Chris's reward ring is likely never given. Likely (UP leaves it).
 - **`hollywood/flynn.dlg` 342, 343**: `pc.GiveItem("item_g_guymag")`. No such item (the magazine is `item_g_guy_magazine`). Harmless (UP deletes the call).
 - **`downtown la/skelter.dlg` 334**: `pc.SetQuest("Junky",6)`, but Junky defines only states 1-4 (`quests_downtown.txt` ~468-491). The call does nothing (`vampire.dll` `0x1017cc5a`): the journal stays at the state before. Likely (UP adds state 8 and uses it).
@@ -133,7 +133,7 @@ Each one keeps a branch permanently on or permanently off.
 ### 2.1 Maps calling functions that exist nowhere. Confirmed (NameError when the output fires)
 | Map / entity / output | Call | Effect |
 |---|---|---|
-| `la_chantry_1`, `la_hub_1`, `la_skyline_1`, `sm_pawnshop_1`: `item_m_money_clip "werewolf_reward"` OnPlayerPickup | `werewolfReward()` | Undefined. `vamputil.werewolfBloodQuestDone()`, which sets "Werewolf blood" state 4 ("success"), is **never called by anything**. **The Werewolf Blood quest never completes in the journal.** |
+| `la_chantry_1`, `la_hub_1`, `la_skyline_1`, `sm_pawnshop_1`: `item_m_money_clip "werewolf_reward"` OnPlayerPickup | `werewolfReward()` | Undefined, so taking the reward does nothing but give the money. Harmless: the quest's last state (4, "success") is set by `vamputil.werewolfBloodQuestDone()`, which LaCroix's email "Nicely done..." on the haven's computer runs when it is read (`vdata/hackterminals/haven_pc.txt`; there once the blood has been mailed). Whoever never reads it has the quest open in the journal. |
 | `sm_pawnshop_1` `HavenTeleport2` OnChangeLevel | `werewolfBloodHavenExit()` | Undefined. Only `werewolfBloodClinicEnter/Exit/Pickup` exist. |
 | `ch_hub_1`, `hw_hub_1`, `la_hub_1`, `sm_hub_1`: `hunter_maker_1/2/3` OnNPCDied | `huntesDead[0] = 1` | Typo for `vamputil.huntersDead`, and all three makers write index `[0]`. Harmless in vanilla because nothing reads the list. UP uses it. |
 | `sp_giovanni_2b` `guard_8`, `guard_9`, `npc_maker guard_2` (OnHearPlayer / OnDamaged / OnFoundEnemy) | `gio2_npcCheckNosferatu()`, `gio2_npcAggroAll()`, `gio2_setAlarm()` | Undefined; `giovanni.py` has `checkNosferatu`, `gio2_aggroInside` and `gio1_setAlarm`. These guards never raise the mansion alarm or check for a Nosferatu PC. |
@@ -174,7 +174,7 @@ These are case-insensitive misses, checked against every map whose `levelscript`
 - `temple.py`: `guard_east_quarters`, `guard_barracks`, `guard_room2_1*`…`4*`, `temple2_pressure_door`, `Trigger_Botched_Previous_1`, `guard_central`, `guard_waterwheel_downstairs`, `guard_hub`. The temple alarm design is half-wired: `G.tpl1_alarm`, `tpl2_alarm`, `tpl2_pressure1/2` are read but never written, and only `tpl3_alarm` is set by the map.
 - `tutorial.py:353/356` `trig_popup_frenzy2`
 - `ventrue.py:70/76/78/153/200` `turn_around`, `prince1_trigger`, `prince2_trigger`, `setcombat`, `base_elev_down`
-- `warehouse.py:14` `Sabbat1` (only in sp_ninesintro): the map's two are `NPC_Sabbat1` and `NPC_Sabbat2`, so `hateSabbat()` sets nothing, and the Sabbat that `bringOnSabbat()` shows once the bomb is set never turn on the thugs. They are neutral to the player (`player_reaction D_NU 0`): they stand where they were put (see 7). `:147` `Exit_Block` (the map's is `Block_Exit`), which ends `bringOnSabbat()` with an AttributeError; the bomb site's `OnBombPlaced` and `NPC_Sabbat2`'s `OnDeath` send to the same missing name.
+- `warehouse.py:14` `Sabbat1` (only in sp_ninesintro): the map's two are `NPC_Sabbat1` and `NPC_Sabbat2`, so `hateSabbat()` sets nothing, and the Sabbat that `bringOnSabbat()` shows once the bomb is set never turn on the thugs. They are neutral to the player (`player_reaction D_NU 0`): they stand where they were put (see 7). (`:147`'s `Exit_Block` is there: a hidden `func_button`, which it shows.)
 - `chunk.dlg` 232 action: `dementation_sequence`
 
 ### 2.5 Script files that never run. Info
@@ -216,7 +216,7 @@ Method: for every output (`target,input,…`), the target was checked case-insen
 | sm_junkyard_1 | `real_killer_trigger` → `killer_double`; `bitey_to_car`, `duke_to_stack`, `spike_to_front` (StartSchedule) | Junkyard dog scripted moves and the killer double do nothing. |
 | la_dane_1 | hacking terminal OnTrigger0/1/2 → `relay_camera_stern/midship/bow`; `relay_start_persuaded_Dirty_Cop` → `relay_print_manifest` | The security-camera options on the Dane's computer do nothing. Persuading the dirty cop does not fire a "print manifest" relay. Suspect: the manifest may come from elsewhere. |
 | hw_cemetery_1 | `romero` OnDamaged → `fake_romero` (Hide/Unhide); landmark → `door_button` | |
-| sm_warehouse_1 | `Exit_Block` (ScriptUnhide, ScriptHide; see 2.4); `coward_soundevent`, `ambientcrickets` ×10 (PlaySound/StopSound); `forky_*`; `unhide_back_guards`, `unhide_n_office_thug`, `unhide_row1`, `unhide_trig_combat_main` (×17 Triggers) | Several guard-unhide relays and ambient sounds are dead. |
+| sm_warehouse_1 | `coward_soundevent`, `ambientcrickets` ×10 (PlaySound/StopSound); `forky_*`; `unhide_back_guards`, `unhide_n_office_thug`, `unhide_row1`, `unhide_trig_combat_main` (×17 Triggers) | Several guard-unhide relays and ambient sounds are dead. |
 | sp_soc_2 | 9× `sentry*` OnFoundEnemy → `ip_blind_monk_cower` (Enable) | |
 
 **Effects left out.** Confirmed (UP fixes):
@@ -302,12 +302,12 @@ An odd number of `"` makes the KeyValues reader pair the rest of the block wrong
 - `sp_giovanni_2a.txt:12` `sound\Environmental\Interior\Room_Small.wav`, with a spurious `sound\` prefix (the file exists without it).
 - Music: `music/Santa_Monica/Santa_Monica_Theme.mp3` (sm_pier_1, sm_streets; there is no `music/santa_monica/` folder at all), `music/Creepy_Ambience.mp3` (gp_giovanni_3; only `creepy_ambience1-3.mp3` ship), `Music\Stems\Vampire Extra Music Stem6.mp3` (hw_metalhead_1).
 
-### 5.3 `ambient_generic` sounds that maps name but that do not exist. Confirmed (data)
-172 entries. The largest groups:
+### 5.3 Sounds that maps' entities name but that do not exist. Confirmed (data)
+172 entries: 89 `ambient_generic`s (55 files) and, in the first and third groups below, 83 of buttons and lifts. The largest groups:
 
-- `environmental/electronic/button_beep.wav` ×70 (la_ventruetower_1b ×24, ch_temple_2 ×10, hw_sinbin_1 ×6, …)
+- `environmental/electronic/button_beep.wav` ×70, all but 4 on `func_button`s (`unlocked_sound`, `sounds`): la_ventruetower_1b ×24, ch_temple_2 ×10, hw_sinbin_1 ×6, …
 - `Environmental/Fire/Fire_Roaring2.wav` ×13
-- `environmental/machines/elevator_stop.wav` ×8 and `elevator_operate.wav` ×5
+- `environmental/machines/elevator_stop.wav` ×8 and `elevator_operate.wav` ×5 (`func_elevator`s and one `func_movelinear`)
 - `Environmental/Sewers/water dribbling alt 02.wav` ×8
 - The whole `Music/Stems/Mid_Short cutscene*.mp3` set (hw_609_1, hw_ash_sewer_1, hw_cemetery_1 `music_zombietheam`/`music_botch`, hw_warrens_1/3, la_bradbury_3, sm_oceanhouse_2 tension and basement music). No `music/stems` folder ships.
 - `music/Hollywood/Hollywood_Theme.wav`, `Vesuvius_Track.wav` (hw_hub_1, sm_beachhouse_1), `music/confession_music_1.wav`.
@@ -348,7 +348,7 @@ An odd number of `"` makes the KeyValues reader pair the rest of the block wrong
 | Script `Find` names absent (2.4) | ~35 names | |
 | Map I/O to missing targets (3) | 810 sends / 301 pairs; ~20 player-visible groups listed | |
 | vdata (4) | 14 | 6 |
-| Sound (5) | 5 schemes + ~60 used scheme files + 172 ambient_generic + 16 game sounds | |
+| Sound (5) | 5 schemes + ~60 used scheme files + 172 in maps' entities (89 `ambient_generic`) + 16 game sounds | |
 | Triggers never enabled (3.1) | 11 triggers on 3 maps | |
 | Models and particle effects (6) | 3 | |
 | Map geometry and lighting (7) | 2 | |

@@ -228,7 +228,7 @@ Then it idles up to a second more. It waits for its next shot, which may come 0.
 
 While it sees the player with the head out, the player within the head's ranges (150 to 1024 units) and within 60 degrees of its facing, it checks its line of fire (`CheckAttacks`, `0x1026dfd0`; the head's `WeaponLOSCondition`, `0x1024f3d0`). That is a line from its muzzle to the player's chest, through what stops a shot (`MASK_SHOT`), past itself:
 
-- Another character on it, one it does not hate, blocks it (`COND_WEAPON_BLOCKED_BY_FRIEND`). *OpenBL's:* NPCs hate only the player, so any NPC blocks it.
+- Another character on it, one it does not hate, blocks it (`COND_WEAPON_BLOCKED_BY_FRIEND`). *Not built:* telling them apart. In OpenBL any NPC blocks it, one it hates too.
 - Blocked, it stays so 1.5 s after the last blocked look. Its shot's and swing's conditions are cleared meanwhile.
 - Blocked without a break for 2.5 s from the first blocked look, it is blocked long (`COND_EXTENDED_BLOCKED_BY_FRIEND`) until the 1.5 s are out.
 

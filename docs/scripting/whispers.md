@@ -17,9 +17,9 @@ A Malkavian player hears voices: a whispered word or phrase, played when a conve
 
 Six dialogue lines call for one, all NPC lines' actions in Santa Monica:
 
-- **Cal:** `Crying` as he says he always hated that job (line 151), and `Deluded` at line 261.
+- **Cal:** `Crying` after he says he always hated that job (line 151), and `Deluded` at line 261.
 - **Chunk:** `Deluded` at line 51.
-- **The killer:** `Danger` as he says he will fight to the death (line 21), `Deluded` at line 111, and `Threat` at line 161.
+- **The killer:** `Danger` after he says he will fight to the death (line 21), `Deluded` at line 111, and `Threat` at line 161.
 
 Cal's and Chunk's are written with curly quotes (`Whisper(“Crying”)`). They run all the same, because the dialogue reader makes curly quotes straight ([formats/dialogue.md](../formats/dialogue.md)).
 
@@ -36,7 +36,7 @@ Code: `Player::input`, `play_held_whisper`, `whisper` and `whisper_tick` in `src
 
 - **Malkavians only.** For anyone else it does nothing. (The original compares the player's character template with `Player_Malkavian`; OpenBL checks the clan.)
 - **Outside a conversation** it plays at once.
-- **In a conversation** the dialogue holds it until it gives the next NPC line (`CDialog::message_send`, `0x100e58e0`). An NPC line's statements and action run before the line is given, so a whisper there comes with that line.
+- **In a conversation** the dialogue holds it until it gives the next NPC line (`CDialog::message_send`, `0x100e58e0`). An NPC line's action waits until the line has been said, so a whisper there comes with the next one.
   - **With a voice:** the NPC says the line and hands the whisper over with its sound file. The whisper plays half a second before the line's voice ends.
   - **Without a voice:** it plays a tenth of a second later.
 - **Which file:** the `.wav` files in `sound/whispers/<kind>/` are counted and one is picked at random.

@@ -304,7 +304,7 @@ public:
 // entering and every 3 s while inside (the tutorial's fire, 5, takes 15 a
 // hit in the original); each hurt fires OnHurtPlayer. Negative damage heals.
 // An NPC inside is hurt likewise (OnHurt, Source's output for the others).
-// The push away (damagevelocitymag) waits for knockbacks.
+// Its push (damagevelocitymag) is for physics objects alone, and not built.
 class TriggerHurt final : public Trigger {
 public:
     using Trigger::Trigger;

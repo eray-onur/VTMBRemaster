@@ -76,7 +76,7 @@ Code: `game::Zombies` (`src/game/zombies.cpp`) runs every `npc_VZombie`; `sim::N
 - **It is not drawn** until it crawls out.
 - **Its first lunge** may come `DelayInitial` (10 s) later at the soonest.
 
-The `Zombie` template (`npctemplate009.txt`) gives it 50 health, Strength 5, bashing damage cut to 45%, `Disallow_Knockbacks`, bad blood, and a feed on it that always succeeds. The feed is never made, though: a zombie's model has none of the sequences of someone fed upon, and without them the original's grab does not begin (`0x1032908e`). Until 2027-01-02 OpenBL asked nothing of the kind, and a player in a frenzy drank from one (the owner's report; `Player::can_feed_on`'s tests in `src/sim/feeding.cpp`, test in `tests/test_feeding.cpp`).
+The `Zombie` template (`npctemplate009.txt`) gives it 50 health, Strength 5, bashing damage cut to 45%, `Disallow_Knockbacks`, bad blood, and a feed on it that always succeeds. The feed is never made, though: a zombie's model has none of the sequences of someone fed upon, and without them the original's grab does not begin (`0x1032908e`). Until 2027-01-02 OpenBL asked nothing of the kind, and a player in a frenzy drank from one (the owner's report; `sim::attempt_feed`'s tests in `src/sim/feeding.cpp`, test in `tests/test_feeding.cpp`).
 
 ### Out of the ground
 
@@ -179,7 +179,7 @@ These look like developer mistakes in `vampire.dll`. OpenBL does what was clearl
 
 None of this does anything in the shipped game, so OpenBL leaves it out:
 
-- **The makers' `SetZombieAIType` inputs.** `CNPCMaker_Zombie::SetSpawnType` (`0x1034cf20`) and its two input handlers (`0x1034d000`, `0x1034d050`) are written but never registered in a datadesc: no map can call them.
+- **The makers' `SetZombieAIType` inputs.** The function that sets a maker's AI type (`0x1034cf20`) and its two input handlers (`0x1034d000`, `0x1034d050`) are written but never registered in a datadesc: no map can call them.
 - **`TASK_VZOMBIE_ATTACK_GATE` and `TASK_VZOMBIE_ATTACK_PLAYER`** are registered but in no schedule and handled by no task code.
 - **`COND_VZOMBIE_PLAYER_ATTACKED` and `COND_VZOMBIE_PLAYER_TOOCLOSE`** are registered but never set, so the fear types' "attacked" test is always false: only damage ends their fear.
 - **`AttackNearestGate` and `AttackNextNearestGate`** run the same code: nothing in the zombie looks for a gate, and "next nearest" is never told apart.

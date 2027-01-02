@@ -41,18 +41,19 @@ public:
     bool is_track() const;
     // Its chain played as the camera's position has not come to its end yet.
     bool running() const { return plays_[0].on && (plays_[0].steps.empty() || plays_[0].fired < plays_[0].steps.size()); }
-    // How fast a chain runs against the world's clock. In the original
-    // (footage of the Embrace and the courtroom, sp_theatre) the tracks run
-    // 2.0% fast against everything else: 40 cuts over 210 s fall at 0.980
-    // of their keys' times, while the music, the I/O's sounds and 10 of the
-    // scenes' lines keep real time to 0.1%, and so do the actors. Outputs
-    // the keys fire come on the track's time. Why is not known: the walk
-    // (0x100cc430) times itself by the engine's server clock
-    // (IVEngineServer slot 0x1dc, Time(false)), the clock gpGlobals->curtime
-    // is copied from. Without this, the courtroom's cuts come 3 s late
-    // against its lines by the end, and the Embrace's stake blows land
-    // before the shots that show them.
-    static constexpr double kRate = 1.02;
+    // The two tracks cut together (0x100cc6aa to 0x100cc7f9): once the track
+    // in one role has made a cut, each walk of its chain asks the other for
+    // its place this far ahead, and a cut of the other's due by then is made
+    // now, the rest of its chain coming that much sooner. So with cuts on
+    // both, nearly every cut comes up to a tenth of a second early, and the
+    // next ones with it: 2% over the Embrace and the courtroom
+    // (docs/scripting/camera_tracks.md#cuts-come-early).
+    static constexpr double kCutAhead = 0.1;
+    // Whether the chain in a role has made a cut.
+    bool has_cut(bool as_target) const;
+    // Makes its next cut in a role now, if it is due within kCutAhead and
+    // the chain stands at its key or is on the way there.
+    void cut_ahead(World& world, bool as_target);
     // Starts the chain from this track in a role (World::play_camera).
     void play(World& world, bool as_target);
     // Where the chain is `time` seconds on the world's clock, in a role it
@@ -88,6 +89,7 @@ private:
         double time = 0;
         EntityId key = kNoEntity;
         int kind = 0; // 0 reached, 1 leaving, 2 the chain completed.
+        bool cut = false; // Leaving, to be at the next key in no time.
     };
     struct Play {
         bool on = false;

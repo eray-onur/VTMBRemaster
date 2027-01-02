@@ -6,7 +6,7 @@ Proxies are small per-frame programs listed in a material's `Proxies` block. The
 
 ## In OpenBL
 
-`formats::MaterialProxies` (`openbl/formats/vmt_proxies.hpp`) holds a material's variables and runs its proxies; `MaterialSystem::update` runs every loaded material's proxies once per frame. Of the 197 shipped materials with proxies (loose and archived; map pakfiles hold more), 183 have proxies that run. The rest use only `BreakableSurface`, `Camo`, `ParticleSphereProxy`, `Shadow`, `ShadowModel`, `TextConsole` or `WaterLOD`, which are recognised but do nothing yet.
+`formats::MaterialProxies` (`openbl/formats/vmt_proxies.hpp`) holds a material's variables and runs its proxies; `MaterialSystem::update` runs every loaded material's proxies once per frame. Of the 197 shipped materials with proxies (loose and archived; map pakfiles hold more), 183 have proxies that run. The rest use only `BreakableSurface`, `Camo`, `ParticleSphereProxy`, `Shadow`, `ShadowModel`, `TextConsole` or `WaterLOD`, for which the runner does nothing. Computer screens (`TextConsole`) are drawn another way, and the original has no `WaterLOD` either ([below](#reference)).
 
 What the renderer shows from the variables (world, props and characters; no sky material has proxies):
 
@@ -19,7 +19,7 @@ What the renderer shows from the variables (world, props and characters; no sky 
 | `$selfillumtint` | tint of the self-illuminated part |
 | `$texture2transform` | transform of `UnlitTwoTexture`'s second layer (`$texture2`, multiplied with the base; world and props) |
 
-Static values of these variables apply too, not only animated ones. In the shipped maps `UnlitTwoTexture` only appears on the camera-fed TVs (`dev/dev_tvmonitor1a`: a camera picture times rolling scanlines), whose picture needs render-to-texture monitors; the `danetv8inch` screens use it too but no map places that model.
+Static values of these variables apply too, not only animated ones. In the shipped maps `UnlitTwoTexture` only appears on the camera-fed TVs (`dev/dev_tvmonitor1a`: a camera picture times rolling scanlines), whose picture the [monitors](../RENDERING.md#monitors-func_monitor--point_camera) draw; the `danetv8inch` screens use it too but no map places that model.
 
 Not shown yet, because the features they drive do not exist: frames of texture layers other than the base and the water normal map. `GlobalWetness` takes the world's wetness ([scripting/reactions.md](../scripting/reactions.md#wetness)), which the maps' rain timers fade in and out. Sprites evaluate their materials per entity, with the camera's distance (`PlayerProximity`) and direction (`LampBeam`, `LampHalo`); elsewhere the engine inputs (player distance, speed and position) stay 0 until the game simulation provides them.
 
@@ -36,7 +36,7 @@ Not shown yet, because the features they drive do not exist: frames of texture l
 
 | Proxy | Keys | Behaviour |
 |---|---|---|
-| `Sine` | `resultVar`, `sinePeriod`, `sineMin`, `sineMax`, `timeOffset` | Sine wave between min and max over the period in seconds. Five materials spell the key `“timeoffset”` with smart quotes, so that key is not recognised. |
+| `Sine` | `resultVar`, `sinePeriod`, `sineMin`, `sineMax`, `timeOffset` | Sine wave between min and max over the period in seconds. Three materials (`fire_pallet`, `fire_palletb` and `fire_palletc`, in five `Sine` blocks) spell the key `“timeoffset”` with smart quotes, so that key is not recognised. |
 | `LinearRamp` | `resultVar`, `rate`, `initialValue` | Value increasing at `rate` per second. |
 | `UniformNoise` | `resultVar`, `minVal`, `maxVal` | Random value each frame. |
 | `GaussianNoise` | `resultVar`, `mean`, `halfWidth` | Normally distributed random value. |
@@ -46,10 +46,10 @@ Not shown yet, because the features they drive do not exist: frames of texture l
 | `AnimatedTexture` | `animatedTextureVar`, `animatedTextureFrameNumVar`, `animatedTextureFrameRate`, `animationNoWrap` | Steps the frame variable through the texture's frames at the frame rate (e.g. `$bumpframe` of an animated water normal map). |
 | `TextureScroll` | `textureScrollVar`, `textureScrollRate`, `textureScrollAngle` | Builds a translation that scrolls at `rate` texture-widths per second in the given direction, written to a transform such as `$baseTextureTransform`. |
 | `TextureTransform` | `translateVar`, `rotateVar`, `resultVar` | Builds a texture transform from variables. |
-| `WaterLOD` | `dummy` | Selects cheap or expensive water. A comment in `dev_water2.vmt` says the dummy key "has to be here, or material loading barfs". |
+| `WaterLOD` | `dummy` | Nothing. One material names it, and no DLL of the game has a proxy of that name. A comment in that material, `dev_water2.vmt`, says the dummy key "has to be here, or material loading barfs". |
 | `PlayerPosition`, `PlayerSpeed` | `resultVar`, `scale` | Player position or speed times `scale`. Only test materials use them. |
 | `PlayerProximity` | `resultVar`, `scale` | Distance from the player to the entity, times `scale`. Used by street-light sprites (`streetlight3_proxyfade`) to fade with distance. |
-| `GlobalWetness` *(Bloodlines)* | `resultVar`, `scale` | A global wetness level, presumably driven by rain, times `scale`. 135 world materials write it into `$envmaptint` so that surfaces get shinier when wet. |
+| `GlobalWetness` *(Bloodlines)* | `resultVar`, `scale` | A global wetness level, presumably driven by rain, times `scale`. 45 world materials, 40 of them in the maps' own files, write it into the three components of `$envmaptint` so that surfaces get shinier when wet. |
 | `LampBeam`, `LampHalo` *(Bloodlines)* | — | Write `$alpha` from z, the vertical part of the normalized camera-to-entity direction (read from `client.dll`): `LampBeam` 1 − \|z\|, `LampHalo` clamp((\|z\| − 0.25) × 1.35, 0, 1). |
 | `TextConsole` *(Bloodlines)* | — | Computer screens (`models/scenery/furniture/computer/screen`): the entity's terminal, painted into a texture that takes the base texture's place ([scripting/computers.md](../scripting/computers.md#the-screen)). Done by `PropRenderer::set_screen`, not by the proxy runner. |
 | `Camo` | `camoPatternTexture`, `camoBoundingBoxMin/Max`, `surfaceprop` | A camouflage effect inherited from the engine; one development material. |

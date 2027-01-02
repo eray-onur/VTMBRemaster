@@ -77,10 +77,8 @@ Each target of a Salvo has its own hit and its own roll. The Salvo reaches every
 
 ### Where OpenBL differs today
 
-`src/sim/discipline_targets.cpp` (`roll_range` and the hit's damage in `DisciplineHits`) does not yet do the above:
+`src/sim/discipline_targets.cpp` (`roll_range` and the hit's damage in `DisciplineHits`) does not do all of the above:
 - **The roll:** it rolls the percent as a float over the range rather than a whole number, and it rounds rather than truncating.
-- **The damage:** it deals plain damage, so armour and Fortitude soak nothing.
-- **The modifier:** it ignores the Thaumaturgy "Damage" modifier.
 - **The stratum default:** `target_kind` takes a missing stratum as 0 rather than −1. For these two powers that changes nothing in vanilla: Human and Supernatural both give 35%, and every boss has a stratum. Other powers do differ: OpenBL sends an unstratified supernatural NPC to `Hit_Human` instead of `Hit_Supernatural`.
 
 The soak (armour and Fortitude) is the original's since 2027-01-02 ([disciplines.md](scripting/disciplines.md#a-powers-damage)), and the caster's "Damage" modifier counts. As in the original, the [damage filter](scripting/damage.md#the-damage-filter) does not.
@@ -176,7 +174,7 @@ A feat is the sum of its stats (`feats.txt`):
 | Firearms | As Perception | Scales |
 | Dodge | As Wits | Scales |
 | Security | Lockpicking: **at least the lock's difficulty opens it, no dice** ([locks.md](scripting/locks.md)). The bar's time is (5 − feat/4) s. Locked knobs are mostly difficulty 5, 8, 9 and 10, and one is 11, which no one can pick | Gate |
-| Computer | Hacking: the same gate against 53 computers and 16 keypads ([computers.md](scripting/computers.md)) | Gate |
+| Computer | Hacking: the same gate against 53 computers ([computers.md](scripting/computers.md)). The 16 keypads cannot be hacked | Gate |
 | Stealth | Sneaking, while crouched: how far NPCs see and hear the player ([perception.md](scripting/perception.md#stealth)), and the arc behind them for a stealth kill ([stealth_kills.md](scripting/stealth_kills.md)) | Scales (crouched) |
 | Intimidation, Subterfuge, Academics, Finance | Their feats, in dialogue only | Gate |
 | Investigation | Inspection: 3 dialogue checks. The Malkavian's +2 clan bonus goes into it | Weak |
@@ -216,7 +214,7 @@ Features where a stat should count but does not, or counts only as pass or fail.
    - *Direction:* Haggle sets buy and sell prices.
 7. **Stamina does not touch health.** Health is a flat 100; blade and aggravated soak and the heal rate ignore Stamina.
    - *Direction:* Stamina raises `Max_Health`, or speeds healing (aggravated healing above all).
-8. **Potence's damage that cannot be defended against is missing.** Its help text promises it; the original's code for it has no effect (above).
+8. **Potence's damage that cannot be defended against is missing.** Its help text promises it; in the original it only counts past the soak (above), not through a blow dodged or blocked whole.
    - *Built* on 2026-12-29: at least its level's points come through a soak or a block ([disciplines.md](scripting/disciplines.md#potence)).
 9. **Dexterity has no part in a fight, and the Jumping tables have no feat to read.** They were made for a Jumping feat built on the cut Athletics.
    - *Direction:* Dexterity (in Athletics' place) drives jump height and length through those tables (check the survey's reading of `SetupMove` first); also recoil and spread recovery, or attack rate.

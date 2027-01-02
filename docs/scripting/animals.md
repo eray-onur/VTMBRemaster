@@ -22,7 +22,7 @@ Code: `game::Rats` (`src/game/rats.cpp`) runs every `npc_VRat` and `npc_VScurryi
 - **The player never blocks it** (the rat's slot `0x110`, `0x103ad6d0`): it runs through them. Stepping on a rat does nothing.
 - **It never dodges, blocks or reacts to a blow**: the rat empties the troika's melee hooks. It does not turn its head apart from its body. It cannot be talked to.
 - **The models:** `rat.mdl` walks and runs at 84.9 units a second; `rat_swimming.mdl` has the same sequences at 16.4. Nothing in the code tells them apart. Neither has a death sequence or a `.phy`.
-- **Its voice** is the `Rat` sound group's (`sound/character/animal/rat/`), played by the generic voice slots: `death`, `pain` and the feed's `fed_upon` sounds as for any NPC. The idle voices are not built for any NPC yet.
+- **Its voice** is the `Rat` sound group's (`sound/character/animal/rat/`), played by the generic voice slots: `death`, `pain` and the feed's `fed_upon` sounds as for any NPC. Its idle lines come as any NPC's do ([voices.md](voices.md#idle-lines)).
 
 ### Its keys
 

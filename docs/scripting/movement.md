@@ -1,6 +1,6 @@
 # The player's movement
 
-How the player moves (`sim::Player::move`, one `UserCommand` a frame: forward and side, the view's yaw and pitch, jump, the sneak key, walk), after Source's `CGameMovement` as `vampire.dll` carries it, with Bloodlines' numbers where they are read. Falls and their damage are in [damage.md](damage.md#falling), the footsteps in [AUDIO.md](../AUDIO.md).
+How the player moves (`sim::Player::move`, one `UserCommand` a frame: forward and side, the view's yaw and pitch, jump, the sneak key, walk), after Source's `CGameMovement` as `vampire.dll` carries it, with Bloodlines' numbers where they are read. Falls and their damage are in [damage.md](damage.md#falls), the footsteps in [AUDIO.md](../AUDIO.md).
 
 ## On the ground and in the air
 
@@ -57,7 +57,7 @@ The sneak key is a toggle, not a hold (`CGameMovement::Duck`, `vampire.dll` `0x1
 - **Held.** While the player is frozen (`+0x19f7`, set by `ImmobilizePlayer`, a bomb site and a computer's screen among others), the server drops the sneak, jump and attack buttons from the command (`0x10186201`, mask `0x807`), so the stance stays as it is. A key held down through the hold reads as a press when it ends, in the original too.
 - **Kept.** Where the game sets a player up again (`0x1016ed3a`), one with `FL_DUCKING` gets the short hull back; whether a save's load or a level change calls it was not read. OpenBL's saves keep the stance, and a change under way. Over a level change (*OpenBL's* choice, since the original's was not read; the owner's wish, 2027-01-01) who leaves crouched, or going down, arrives crouched (`World::arrive`).
 
-Nothing else changes the stance: the two `Finish` calls have no other caller, and no code clears the flag. `CBasePlayer::PreThink` (`0x1016b130`) also flips `FL_DUCKING` on the key's press, with no change of hull or eyes, but the game's player class (`CHL2_Player`, PreThink `0x10350830`) replaces it without calling it, so it never runs.
+Nothing else changes the stance: the two `Finish` calls have no other caller, and no code clears the flag. The base player class's think before the move (`0x1016b130`) also flips `FL_DUCKING` on the key's press, with no change of hull or eyes, but the game's player class (`CHL2_Player`, `0x10350830`) replaces it without calling it, so it never runs.
 
 *OpenBL's:* the program held the key to crouch, and the change was instant, until 2026-12-12.
 
@@ -113,7 +113,7 @@ Tested (`tests/test_sim.cpp`, "Pushers"): dropped onto that fan, the player is c
 - **A door** (`func_door`, `func_door_rotating`), as a blocking begins, fires `OnBlockedClosing` while it closes and `OnBlockedOpening` otherwise, the one in its way the activator (`CBaseDoor::StartBlocked`, `vampire.dll` `0x100f1340`, by `m_toggle_state`).
 - **A sliding door** with a `wait` of 0 or more that is closing goes back open (`CBaseDoor::Blocked`, `0x100f14b0`: not while opening, and only with a flag at `+0x654` that its constructor sets).
 - **A swinging door** goes by a rule of its own (`CRotDoor::Blocked`, `0x100f3900`): opening or closing, whatever its `wait`, it turns back if who blocks it is ahead of it, that is nearer than it is, by the angle about its hinge, to where it is going. One behind it does not turn it. (Stuck at one angle for fifteen tries, the original's turns back anyway. OpenBL's passes through whom it cannot turn from, so it is never stuck.)
-- **Doors of one name**: the others of its class and `targetname` with a `wait` of 0 or more go the way the blocked one now goes (`0x100f12a0` on), so both halves of a lift's doors open again. 24 names are shared so in the shipped maps.
+- **Doors of one name**: the others of its class and `targetname` with a `wait` of 0 or more go the way the blocked one now goes (`0x100f12a0` on), so both halves of a lift's doors open again. 24 names are shared in the shipped maps, 21 of them by doors with such a `wait`.
 - **Damage** (`Entity::crush_damage`): a door's and a `func_rotating`'s `dmg`, a `func_movelinear`'s `blockdamage` (`0x100c0cd0`, `0x101174a0`), as crushing damage each step it moves on into them. In the shipped maps: 10 for `sm_junkyard_1`'s `car_stack_tipper`, 3 for the blades of `ch_fulab_1`, 1 for the observatory's telescope doors.
 - **NPCs let a door be** whose opening was blocked: the original's for 5 or 20 seconds (`0x1027de00`, `0x1027dfb0`), *OpenBL's* for 5. *OpenBL's* too: the one who opened it does not turn it back, but is passed through; the original's NPC steps back and tries again.
 
@@ -125,7 +125,7 @@ Not built: NPCs kicking doors in.
 
 ## Water
 
-62 of the 101 shipped maps have brushes of water, most of it too shallow to swim in (the hubs' puddles and gutters); the deep water a player can reach is mostly in the Warrens (`hw_warrens_1`, `_2`, `_3`, `_5`), `la_plaguebearer_sewer_1` and `sp_soc_3`. The brushes' contents (`CONTENTS_WATER`, `0x20`; `sim::contents::Water`) say what is in them, and the leaves' water data (`BspLeafWater`: the surface's height and material) what the surface is.
+23 of the 101 shipped maps have brushes of water, most of it too shallow to swim in (the hubs' puddles and gutters); the deep water a player can reach is mostly in the Warrens (`hw_warrens_1`, `_2`, `_3`, `_5`), `la_plaguebearer_sewer_1` and `sp_soc_3`. The brushes' contents (`CONTENTS_WATER`, `0x20`; `sim::contents::Water`) say what is in them, and the leaves' water data (`BspLeafWater`: the surface's height and material) what the surface is.
 
 **The level** (Source's `CheckWater`; `Player::check_water`, `water_level()`): a point an inch above the feet in water is level 1, the middle of the hull (36 up) level 2, the eyes level 3. At level 1 the player wades: the footsteps sound of the water's surface material (`surfaceproperties.txt`'s `water`, `slime`, ... by the leaf water's texinfo) instead of the floor's. Landing in water at any level hurts nothing (`Player::land`; the original's `CheckFalling` likewise).
 
@@ -174,7 +174,7 @@ Ladders are brushes of `CONTENTS_LADDER` (`0x20000000`; `sim::contents::Ladder`)
 
 The maps do not place NPCs on the floor. Of the 1,383 characters the shipped maps have, nearly 1,100 stand half a unit or more above it: 420 by 6 to 12 units (Santa Monica's street people are 9 up, at -103 over a street at -112), 109 by 12 to 24, and 15 by more, up to 41 (the surfers' bodies on the beach of `sm_pier_1`). Drawn where the map has them, they floated over their shadows until they first walked.
 
-**The original** (`vampire.dll` `0x10273ae0`, Source's `CAI_BaseNPC::StartNPC`): an NPC that walks (not move type fly, no flying capability) and has not spawnflag 4 is given the floor under it: `CAI_MoveProbe::FloorPoint`, a flat box of the hull's width swept 256 units down (mask `0x202400b`), from a step higher if it starts in something; found nothing, the console has "NPC %s stuck in wall--level design error". One with spawnflag 4 ("fall to ground") is taken off the ground instead and falls as anything does. 1,446 of the maps' 1,479 `npc_V*` entities (the cameras among them) have that flag, so nearly all of them simply fall the few units as the map starts.
+**The original** (`vampire.dll` `0x10273ae0`, what an NPC does once as it starts): an NPC that walks (not move type fly, no flying capability) and has not spawnflag 4 is given the floor under it: `CAI_MoveProbe::FloorPoint`, a flat box of the hull's width swept 256 units down (mask `0x202400b`), from a step higher if it starts in something; found nothing, the console has "NPC %s stuck in wall--level design error". One with spawnflag 4 ("fall to ground") is taken off the ground instead and falls as anything does. 1,446 of the maps' 1,479 `npc_V*` entities (the cameras among them) have that flag, so nearly all of them simply fall the few units as the map starts.
 
 **OpenBL** (`sim::Npc::activate`, `Npc::floor_under`): as an NPC starts (the map's, or one a maker spawns) the same flat box is swept down from its feet, through what NPCs stand on (the world, brush entities, props; not each other), and the NPC is put where it stops:
 

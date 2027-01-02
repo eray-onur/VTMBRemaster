@@ -123,7 +123,14 @@ Material parse_vmt(std::string_view text) {
             }
             continue;
         }
-        mat.params[to_lower(child.key)] = std::move(child.value);
+        // A parameter given twice: the first that is not empty stands
+        // (MaterialSystem.dll 0x10001c89: "multiply defined"), but for what
+        // no shader declares, where the last does ($surfaceprop, %keys).
+        const std::string key = to_lower(child.key);
+        std::string& value = mat.params[key];
+        if (value.empty() || key == "$surfaceprop" || key.starts_with('%')) {
+            value = std::move(child.value);
+        }
     }
     mat.diagnostics = std::move(doc.diagnostics);
     return mat;

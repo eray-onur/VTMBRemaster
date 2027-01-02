@@ -28,8 +28,8 @@ struct DynamicLight {
     bool model = true;
     // A spot, on the models (a light_dynamic's: the engine makes a dlight
     // with an outer cone a spot light of the models, engine.dll 0x200ab8ff):
-    // the way it points (unit) and the cosines of half its inner and outer
-    // cones; at cos_outer -2, none (all round).
+    // the way it points (unit) and the cosines of its inner and outer
+    // cones, angles from that way; at cos_outer -2, none (all round).
     std::array<float, 3> direction{1, 0, 0};
     float cos_inner = -2.0f;
     float cos_outer = -2.0f;

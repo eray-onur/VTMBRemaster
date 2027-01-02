@@ -23,7 +23,7 @@ The maps give them two keys of their own: `disturbed` (0 or 1) and `on_fire` (0 
 
 ## As it spawns
 
-`Spawn` (`0x1037b040`) and `NPCInit` (`0x1037b2d0`) set it up from its two keys, whatever else the map says:
+`Spawn` (`0x1037b040`) and `NPCInit` (`0x1037b290`) set it up from its two keys, whatever else the map says:
 
 - **Template:** `MalkMansionStalkerBurning` if `on_fire`, else `MalkMansionStalker` if `disturbed`, else `MalkMansionCroucher`.
 - **Model:** disturbed, the stalker (`models/character/npc/unique/Malkavian_mansion/Stalker/stalker.mdl`); undisturbed, the crouching woman (`.../Stalker_Female/stalker_female.mdl`).
@@ -85,7 +85,7 @@ Undisturbed, its `IsValidStealthKillTarget` (`0x1037bbc0`) says yes without aski
 - **Its burns** (`BurnPlayer`, `0x1037c090`, points of `DMG_BURN` from the croucher):
   - the player starting to touch it, 5, at most every 5 seconds (`m_flNextTouchBurnTime`);
   - each blow of its that reaches the player, blocked or not (`OnVictimHitByMe`, `0x1037be80`), 10;
-  - the player trying to grapple it (a feed, a seductive feed, a stealth kill: its grapple entry, `0x1037b500`), 10. The grapple is refused: no feed, no stealth kill, no `OnGrappleBegin`. OpenBL's `sim::attempt_feed` and `sim::seductive_feed` answer `FeedAttempt::Refused`; `game::StealthKill::start` fails and `refused()` says why.
+  - the player trying to grapple it (a feed, a seductive feed, a stealth kill: its grapple entry, `0x1037b500`), 10. The grapple is refused: no feed, no stealth kill, no `OnGrappleBegin`. OpenBL's `sim::attempt_feed` and `sim::seductive_feed` answer `FeedAttempt::Refused`; `game::StealthKillAnimation::start` fails and `refused()` says why.
 
 `BurnPlayer` also sets each of the player's hitboxes alight for 5 seconds (`BurnHitbox`, `0x1032f770`). OpenBL draws no such fire yet (see [Leads not built](#leads-not-built)).
 
@@ -109,7 +109,7 @@ An `Npc` that is a croucher saves a `croucher` block: `disturbed`, `exited`, `un
 ## Leads not built
 
 - **The player's hitboxes on fire** (`BurnHitbox`, `0x1032f770`): the 5-second fire `BurnPlayer` sets on each of them.
-- **`CanBeSetOnFire`:** the croucher overrides it, but nothing in OpenBL asks yet.
+- **Catching fire.** In the original any croucher but the burning ones can be set on fire: its `CanBeSetOnFire` (`0x1037c420`) refuses only one that burns already, and leaves the rest to the troika's ([damage.md](damage.md#catching-fire)). In OpenBL none does (`sim::catches_fire_class` leaves the class out): a burn hurts it at once.
 - **The grapple's damage records** (`+0x65b4`): `EnterGrappleState` first applies what it holds; nothing in OpenBL fills them yet.
 - **The zombie's grab and the type-5 grapple** do not fire the NPC's `OnGrappleBegin` yet.
 - **Its fire after its death:** whether the original stops it, removes it or lets it burn on is not read yet. In OpenBL it burns on.

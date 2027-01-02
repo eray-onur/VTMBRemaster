@@ -1,7 +1,7 @@
 #pragma once
 
 // Lighting for models placed in a map, as the original's model shaders take
-// it (vertexlit_and_unlit_generic_vs20; docs/RENDERING.md): an "ambient
+// it (docs/RENDERING.md): an "ambient
 // cube" of six colours (+X, -X, +Y, -Y, +Z, -Z) that a vertex blends by the
 // squared components of its normal, plus up to two lights evaluated per
 // vertex.

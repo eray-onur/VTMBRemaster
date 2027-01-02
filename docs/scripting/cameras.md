@@ -146,7 +146,7 @@ Seeing the player, it takes them for its enemy and tells its squad, as every uns
 
 ## Differences from the original
 
-- **Only the player is an enemy.** The original's camera takes for its enemy anyone it hates. `ch_zhaos_1`'s eyes and the Tong's cameras hate each other's side, but OpenBL's NPCs do not fight NPCs, so they wait for that ([leads](#leads-not-built)). `npc_VCameraSecurity` takes only the player in the original too (vt+0x750, `0x1036a030`).
+- **Only the player is an enemy.** The original's camera takes for its enemy anyone it hates. `ch_zhaos_1`'s eyes and the Tong's cameras hate each other's side, but OpenBL's look only at the player (*not built*: [leads](#leads-not-built)). `npc_VCameraSecurity` takes only the player in the original too (vt+0x750, `0x1036a030`).
 - **A neutral camera takes no enemy.** `SquadNewEnemy` hands the enemy to every member whatever its disposition. A neutral camera so handed the player would fire `OnFoundPlayer` in the original. None of the 28 neutral cameras has an output, so nothing changes.
 - **No PVS test.** A security camera's look also asks that the player be in its PVS (`0x101d1800`). OpenBL's leaves that to the line of sight, which a clear line passes anyway (*OpenBL's*).
 - **When an `npc_VCameraSecurity` notices its camera is gone.** The original's asks for its camera only when the player is within its seek distance; OpenBL's asks at each look, so it is removed at once (*OpenBL's*). It has no outputs, so nothing else changes.
@@ -156,5 +156,5 @@ Seeing the player, it takes them for its enemy and tells its squad, as every uns
 
 - **A security camera from an original save.** Its state, angles and timers (`m_nState`, `m_flStateTimer`, ...) are not read, so it starts its round again. OpenBL's own saves keep them.
 - **The breakable props' other inputs on a security camera** (`FadeOutKill` and the rest): no map sends them.
-- **NPCs as enemies:** `ch_zhaos_1`'s eyes on the Tong and the Tong's cameras on Zhao wait for NPCs fighting NPCs.
+- **NPCs as enemies:** `ch_zhaos_1`'s eyes on the Tong and the Tong's cameras on Zhao. OpenBL's NPCs fight each other, but its cameras take only the player.
 - **What a neutral member does with an enemy `SquadNewEnemy` forced on it** is not read. `sp_giovanni_2a`'s `MainHall_Guards` (9 neutral members), `sp_giovanni_3`'s `Zombies2` (4 neutral zombie makers), `ch_fulab_1`'s `guards` (2) and `ch_lotus_1`'s `tongBase` share a squad with a camera that hates the player. OpenBL's neutral members never take the player for an enemy.

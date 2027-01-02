@@ -192,8 +192,9 @@ TEST_CASE("Cops integration: a wait area's cops come by the map's own hand; even
     // SetCopWaitArea and SetCopGrace, as the scripts call them.
     REQUIRE(w.fire_input(events, "SetCopWaitArea", "1", witness, witness));
     REQUIRE(w.fire_input(events, "SetCopGrace", "20", witness, witness));
-    CHECK(w.entity(events)->number("copwaitarea") == 1);
-    CHECK(w.entity(events)->number("copwaitgrace") == 20);
+    const sim::EntityId map = w.find_by_class("worldspawn").front();
+    CHECK(w.entity(map)->number("copwaitarea") == 1);
+    CHECK(w.entity(map)->number("copwaitgrace") == 20);
     cops.witnessed(w, 3, witness, player.feet());
     w.advance(8.0);
     CHECK(cops_in(w) == before); // Nothing made here: OnCopsOutside and OnCopsComing told the map.
@@ -213,6 +214,29 @@ TEST_CASE("Cops integration: a wait area's cops come by the map's own hand; even
     REQUIRE(w.fire_input(events, "PlayEndCredits", "\"vdata/System/credits.txt\"", witness, witness));
     CHECK(w.take_credits() == "vdata/System/credits.txt");
     CHECK_FALSE(w.take_credits());
+}
+
+TEST_CASE("Cops integration: a map that is a wait area tells its relay, and its cops wait outside") {
+    auto game = test::game_dir();
+    if (!game) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    // By its own key (worldspawn's), which no script sets.
+    const vfs::GameFileSystem gfs(*game);
+    game::Session session(gfs, {});
+    session.start("sm_gallery_1");
+    sim::World& w = session.world();
+    sim::Player& player = w.spawn_player();
+    const sim::EntityId relay = w.find_by_name("cops_relay").front();
+    w.fire_input(w.find_by_class("events_world").front(), "SetSafeArea", "1", relay, relay);
+    bool told = false;
+    w.set_trace([&](const sim::TraceEntry& t) { told = told || (t.target == "cops_relay" && t.input == "Trigger"); });
+    w.cops().witnessed(w, 3, relay, player.feet());
+    w.advance(8.0);
+    w.advance(0.1);
+    CHECK(told);
+    CHECK(w.cops().outside() == 2);
 }
 
 TEST_CASE("Cops integration: whom others kill is no crime of the player's") {

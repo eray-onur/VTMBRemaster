@@ -3244,7 +3244,7 @@ public:
         // no faster than the fastest pace (docs/scripting/melee.md#the-lunge:
         // W1's lunge and the claws' leap are held to it, the jabs step in whole).
         // Each attack faces where the view looks as it starts
-        // (cl_meleefaceattack 1) and keeps that facing while the camera
+        // and keeps that facing while the camera
         // turns freely around the player.
         if (knockdown_) {
             // Thrown: in the air until it lands, the controls waiting.
@@ -10861,9 +10861,9 @@ private:
                 d.world = (flags & 1) == 0 && !spot;
                 d.direction = {forward[0], forward[1], forward[2]};
                 if (spot) {
-                    constexpr float kHalf = 3.14159265f / 360.0f;
-                    d.cos_inner = std::cos(l->inner_cone() * kHalf);
-                    d.cos_outer = std::cos(l->outer_cone() * kHalf);
+                    constexpr float kRadians = 3.14159265f / 180.0f; // From the axis (engine.dll 0x200ab8ff).
+                    d.cos_inner = std::cos(l->inner_cone() * kRadians);
+                    d.cos_outer = std::cos(l->outer_cone() * kRadians);
                 }
                 dynamic_lights_.add(d, kLasts, time, key);
             }
@@ -20520,11 +20520,11 @@ int run(const Options& given, Display& kept, Run& state) {
             save_config();
         });
         // The cheats (docs/UI.md#cheats; vampire.dll 0x100d27b0 to
-        // 0x100d3e30): sv_cheats (the engine's, 0) lets noclip, god,
-        // notarget, give, fov and impulse work; without it they do nothing
+        // 0x100d3e30): sv_cheats (the engine's, 1: 0x200edb50) lets noclip, god,
+        // notarget, give, fov and impulse work; at 0 they do nothing
         // and say nothing, as the original's. kill, buddha and giftxp need
         // it not. Each is the player's, in a game.
-        console.add_cvar("sv_cheats", "0", "Allow cheats such as impulse 101");
+        console.add_cvar("sv_cheats", "1", "Allow cheats such as impulse 101");
         auto cheats = [&]() {
             const auto v = console.cvar("sv_cheats");
             return v && std::atof(v->c_str()) != 0.0;
@@ -21164,8 +21164,8 @@ int run(const Options& given, Display& kept, Run& state) {
         const bool interactive = !options.screenshot && shots.empty();
         if (interactive) {
             std::cout << "controls: with --map and no --walk, right mouse look, WASD move, E/Q or Space/Ctrl up and down,\n"
-                         "          Shift fast, wheel speed; else the game's (to fly there: sv_cheats 1, then noclip);\n"
-                         "          C copy the view as --pos/--angles, P there pause the scene clock, Esc the main menu (quits the test cube)\n";
+                         "          Shift fast, wheel speed; else the game's (to fly there: noclip in the console);\n"
+                         "          F8 copy the view as --pos/--angles, P there pause the scene clock, Esc the main menu (quits the test cube)\n";
         }
         std::string title = session ? "VTMBRemastered - " + session->map() : "VTMBRemastered";
         auto last = start_time;

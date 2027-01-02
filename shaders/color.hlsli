@@ -320,7 +320,8 @@ float within_range(float d2, float range2, bool eased) {
 // (constant + linear d + quadratic d^2), times saturate(cos x scale - outer x
 // scale)^exponent for spots, and nothing beyond the light's range (r0.w, its
 // square; within_range), as the original's static-prop bake has it. Plain
-// Lambert: half-Lambert is a per-material switch that no shipped material sets.
+// Lambert, where the original's shaders take (n.l x 0.5 + 0.5)^2: see
+// docs/RENDERING.md#models-vertexlitgeneric.
 float3 local_light(float4 r0, float4 r1, float4 r2, float4 r3, float3 position, float3 n, bool eased) {
     if (r1.w < 0.5) {
         return float3(0, 0, 0);
