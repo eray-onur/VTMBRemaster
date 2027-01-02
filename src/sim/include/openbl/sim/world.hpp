@@ -1995,6 +1995,7 @@ private:
     std::optional<EntityId> loot_request_;
     SoundSchemes sound_schemes_;
     mutable std::map<std::string, std::optional<SoundFile>, std::less<>> sound_files_;
+    mutable std::uint64_t sound_files_turn_ = 0; // vfs::GameFileSystem::changed_since.
     std::optional<double> last_combat_, last_seen_fighting_, last_search_;
     std::vector<DamageEvent> damage_events_;
     struct NpcFire {

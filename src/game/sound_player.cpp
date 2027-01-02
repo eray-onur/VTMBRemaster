@@ -563,6 +563,16 @@ SoundPlayer::Clip SoundPlayer::clip(const std::string& path, bool& pending) {
     if (const sim::StandIn* in = restored_sounds_ ? stand_in(path) : nullptr) {
         return clip(std::string(in->file), pending);
     }
+    // A file a script wrote since is read anew (a mod that copies each club's
+    // song over one file and then has it played); what plays plays on.
+    for (const std::string& changed : files_.changed_since(files_turn_)) {
+        if (changed.starts_with("sound/")) {
+            const std::string file = changed.substr(6);
+            clips_.erase(file);
+            std::erase_if(parts_, [&](const auto& part) { return formats::normalize_game_path(part.first.first) == file; });
+            std::erase_if(loudness_, [&](const auto& l) { return formats::normalize_game_path(l.first) == file; });
+        }
+    }
     const std::string key = formats::normalize_game_path(path);
     auto it = clips_.find(key);
     if (it == clips_.end()) {

@@ -326,12 +326,29 @@ void GameFileSystem::set_written(std::string_view path, const std::filesystem::p
         written_[formats::normalize_game_path(path)] = file;
     }
     any_written_ = !written_.empty();
+    turns_[formats::normalize_game_path(path)] = ++turn_;
 }
 
 void GameFileSystem::set_fresh(std::string_view path, std::vector<std::byte> bytes) {
     std::unique_lock lock(written_mutex_);
     fresh_[formats::normalize_game_path(path)] = std::move(bytes);
     any_fresh_ = true;
+    turns_[formats::normalize_game_path(path)] = ++turn_;
+}
+
+std::vector<std::string> GameFileSystem::changed_since(std::uint64_t& turn) const {
+    std::vector<std::string> out;
+    if (turn == turn_) {
+        return out;
+    }
+    std::shared_lock lock(written_mutex_);
+    for (const auto& [path, at] : turns_) {
+        if (at > turn) {
+            out.push_back(path);
+        }
+    }
+    turn = turn_;
+    return out;
 }
 
 void GameFileSystem::set_derived(std::string_view path, std::vector<std::byte> bytes) const {

@@ -219,7 +219,7 @@ std::optional<std::size_t> Dialogue::find_line(int line) const {
     return std::nullopt;
 }
 
-std::optional<std::size_t> Dialogue::find_npc_line(int line) const {
+std::optional<std::size_t> Dialogue::find_said_line(int line) const {
     // Among the lines there are: a row marked as an NPC's but with no text
     // (113 of the files have such rows) is none.
     for (const std::size_t i : lines_) {
@@ -227,7 +227,11 @@ std::optional<std::size_t> Dialogue::find_npc_line(int line) const {
             return i;
         }
     }
-    return std::nullopt;
+    // A reply's row can be led to as well: Pick (0x100e4bd0) takes the link
+    // as the line whatever it leads to, and get (0x100e5690) finds it by its
+    // number alone. The mods' "<More...>" replies lead to themselves, for the
+    // replies after them; none in the game does.
+    return find_line(line);
 }
 
 std::string Dialogue::text_of(const formats::DlgLine& line) const {
@@ -525,7 +529,7 @@ bool Dialogue::holds(const std::string& condition, DialogueReply* reply) {
 void Dialogue::say(int line) {
     replies_.clear();
     pending_.reset();
-    const auto at = find_npc_line(line);
+    const auto at = find_said_line(line);
     if (!at) {
         end();
         return;
@@ -606,7 +610,7 @@ std::vector<std::string> Dialogue::voice_files() const {
     // text of its own, else 'e'. There is no other to fall back on: a line
     // whose file is missing is silent (20 Malkavian and 6 female texts;
     // the Prince's 8 _col_m takes are never played).
-    const auto at = find_npc_line(npc_line_);
+    const auto at = find_said_line(npc_line_);
     if (!at) {
         return out;
     }

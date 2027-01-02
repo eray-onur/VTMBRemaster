@@ -80,6 +80,13 @@ TEST_CASE("Script files: the install is read, and what is written is kept in the
     CHECK(on_disk(p.mod / "vdata" / "pc.txt") == "one\r\ntwo\r\n"); // The install's as it was.
     CHECK(on_disk(p.set / "files" / "the_mod" / "vdata" / "pc.txt") == "new");
     CHECK(p.read("vdata/pc.txt") == "new"); // The game sees it.
+    // Who keeps what they read is told, each once.
+    std::uint64_t turn = 0;
+    CHECK(p.game->changed_since(turn) == std::vector<std::string>{"vdata/pc.txt"});
+    CHECK(p.game->changed_since(turn).empty());
+    CHECK(files.write("The_Mod/vdata/pc.txt", "newer") == Error::None);
+    CHECK(files.write("The_Mod/vdata/pc.txt", "new") == Error::None);
+    CHECK(p.game->changed_since(turn) == std::vector<std::string>{"vdata/pc.txt"});
     CHECK(files.write("Vampire/cfg/a.cfg", "x") == Error::None);
     CHECK_FALSE(p.game->exists("cfg/a.cfg")); // Not of the folder played.
 
@@ -102,7 +109,9 @@ TEST_CASE("Script files: the install is read, and what is written is kept in the
     CHECK(p.read("vdata/pc.txt") == "one\r\ntwo\r\n");
     ScriptFiles again(p.options(), p.game.get());
     CHECK(p.read("vdata/pc.txt") == "new");
+    p.game->changed_since(turn = 0);
     CHECK(again.remove("The_Mod/vdata/pc.txt") == Error::None);
+    CHECK(p.game->changed_since(turn) == std::vector<std::string>{"vdata/pc.txt"});
     CHECK(p.read("vdata/pc.txt") == "one\r\ntwo\r\n");
     CHECK(again.remove("The_Mod/vdata/pc.txt") == Error::Denied);
     CHECK(on_disk(p.mod / "vdata" / "pc.txt") == "one\r\ntwo\r\n");

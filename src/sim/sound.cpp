@@ -623,6 +623,9 @@ std::optional<World::SoundFile> World::sound_file(std::string_view path) const {
     if (!files_) {
         return std::nullopt;
     }
+    for (const std::string& changed : files_->changed_since(sound_files_turn_)) {
+        std::erase_if(sound_files_, [&](const auto& file) { return "sound/" + formats::normalize_game_path(file.first) == changed; });
+    }
     if (const auto it = sound_files_.find(path); it != sound_files_.end()) {
         return it->second;
     }

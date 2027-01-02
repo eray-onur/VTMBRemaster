@@ -977,24 +977,6 @@ VTMBRemastered --game GAME --user-dir TEMP --mod Bloodlines_Prelude_I --walk --m
 
 It prints what is said and what `say` finds. A step that does not come about in its time prints `DRIVE FAILED`, and the run goes on.
 
-## Fixes for the Preludes
-
-Two small mods put right the faults below that change play. They hold patches only, nothing of the Preludes' own files, and are examples of patches to scripts and dialogue. Copy one to `mods/` and tick it in the Mods menu; it brings its Prelude with it.
-
-[examples/prelude_i_fixes](examples/prelude_i_fixes):
-
-- a prayer refused beside someone no longer counts as begun, and praying works after loading a save made in a fight;
-- Darius can be asked about Brother Grünfeld;
-- a ghoul on the oil rig that bursts right beside the player kills them, as meant, and comes back;
-- the boulder does no more harm five seconds after it falls (as in the game's own `TurnOffBoulder`), and Holy Sight prints no error.
-
-[examples/prelude_ii_fixes](examples/prelude_ii_fixes):
-
-- Scheherazade, killed, also drops the key to her trunk, and Bakerman's quest goes on;
-- her haggling lesson raises Finance (`BumpStat` takes no feat, and Haggle is one) and sets its quest state, where the slip lost both;
-- Aaron Cutter's reply for those with Research 3 is offered;
-- the ghouls under the church burst as on the oil rig.
-
 ## Hunters of Faith
 
 [examples/hunters_of_faith](examples/hunters_of_faith) gives the game's hunters more [holy powers](scripting/enemy_powers.md#hunters) than their tables do. Copy it to `mods/` and tick it in the Mods menu; the option Alternative Balancing must be on (it is by default). It adds, and *Options > Mods* sets how much of it:
@@ -1022,7 +1004,7 @@ The oil rig's beast is an `npc_VHengeyokai`, the class of Zygaena in `ch_fishmar
 
 It has been played through from the Society to the Embrace with [`--drive`](#playing-a-mod-through). Character creation from New Game has been checked in the program up to the sheet. Not tried: the containers of the suite and Sapphy's quest to its end.
 
-Faults in its own files ([fixes](#fixes-for-the-preludes)):
+Faults in its own files:
 
 - Functions called that exist nowhere: `Inspection` (`OnActivateAuspex`, on every use of Holy Sight), `TurnOffBoulder` (`bp_soc_1`, `bp_soc_4`), `storeTimer` (`bp_soc_4`), `PlayerInWater`, `PlayerWhatever` and `spawnAshKey` (`bp_soc_3`), and `SkipScene_Relay()`, which is an entity (`bp_soc_1`).
 - `bp_oilrig.py` uses `ccmd` without having it, when a ghoul bursts within 40 units of the player: the rest of the burst is lost.
@@ -1053,7 +1035,7 @@ OpenBL does the three the same way. What differed on the sheet was put right tha
 
 Its four nights and its ending have been played through with [`--drive`](#playing-a-mod-through), in parts, with the story's state set by hand between them. Not tried: the sewer's bum and its side rooms, and the quests of the caitiff, the magazine and the jade statues to their ends.
 
-Faults in its own files, which show in OpenBL as they do in the original ([fixes](#fixes-for-the-preludes)):
+Faults in its own files, which show in OpenBL as they do in the original:
 
 - "Sun Set" never says "You managed to enter the L.A. SUN building": nothing calls `la_sun.py`'s `sunQuest2`.
 - Functions called that exist nowhere: `HunterKilled` (hub), `GuardsIgnorePC` (`bp_museum_2`), `murderPaperRead` (L.A. Sun), `SabbatPackDead` (`bp_empire_2`), `FireInTheHole` (church; only `FireInTheHole_PartTwo` exists), `MafiaAttacksContintental` (misspelt, Continental); `mb.ToggleBeam` in `bp_museum_1`, where nothing is named `mb`; `cross` in `opium_den.py`'s `ScheherazadeDeath`; `church.py` uses `ccmd` without having it. `HunterKilled`, `MafiaAttacksContintental` and `FireInTheHole` are never reached: what calls them is never switched on.

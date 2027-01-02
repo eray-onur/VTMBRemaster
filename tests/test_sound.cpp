@@ -18,10 +18,13 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <map>
 #include <set>
+#include <thread>
 
 using namespace openbl;
 
@@ -449,6 +452,53 @@ TEST_CASE("ambient_generic: loops, one-shots, silence, volume and fades") {
     world.queue_input("gone", "Kill", "", 0, sim::kNoEntity, sim::kNoEntity);
     world.advance(0.1);
     CHECK_FALSE(sound_of(world, "gone.wav"));
+}
+
+// The Clan Quest Mod copies each club's song over one file and then plays it.
+TEST_CASE("A sound file a script writes is heard as it is now, one that was missing too") {
+    test::TempDir tmp;
+    std::filesystem::create_directories(tmp.path() / "Vampire");
+    formats::write_vpk(tmp.path() / "Vampire" / "pack000.vpk", {});
+    vfs::GameFileSystem files(tmp.path());
+    const auto write = [&](const char* name, std::uint32_t frames) {
+        test::write_raw(tmp.path() / "written" / name, pcm_wav(frames, false));
+        files.set_written("sound/music/Club.wav", tmp.path() / "written" / name);
+    };
+    const formats::BspFile bsp = map_from(R"({ "classname" "worldspawn" })");
+    sim::World world(bsp);
+    world.set_files(&files);
+    world.start();
+    audio::Mixer mixer(false);
+    game::SoundPlayer player(mixer, files);
+    player.set_distance_effects(false);
+    const game::Listener ear{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}};
+    std::vector<float> out(882);
+    // How far into the file it gets, at most: its length, all but a step.
+    const auto played = [&] {
+        const sim::SoundId id = world.play_sound(0, "Music/Club.wav");
+        float last = 0;
+        for (int i = 0; i < 300; ++i) {
+            player.update(&world, ear, false, 0.01f);
+            mixer.render(out.data(), 441);
+            if (const auto at = player.position(id)) {
+                last = std::max(last, *at);
+            } else if (last == 0) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(1)); // Decoding.
+            }
+        }
+        world.stop_sound(id);
+        player.update(&world, ear, false, 0.01f);
+        return last;
+    };
+    CHECK_FALSE(world.sound_file("Music/Club.wav"));
+    CHECK(played() == 0.0f);
+    write("a.wav", 11025);
+    REQUIRE(world.sound_file("Music/Club.wav"));
+    CHECK(world.sound_file("Music/Club.wav")->seconds == doctest::Approx(0.5f));
+    CHECK(played() == doctest::Approx(0.5f).epsilon(0.05));
+    write("b.wav", 22050);
+    CHECK(world.sound_file("Music/Club.wav")->seconds == doctest::Approx(1.0f));
+    CHECK(played() == doctest::Approx(1.0f).epsilon(0.05));
 }
 
 TEST_CASE("Sound gains: the listener hears from where a sound is") {

@@ -290,6 +290,7 @@ private:
     SpatialPass spatial_;
     std::map<sim::SoundId, Playing> playing_;
     std::map<std::string, std::shared_future<Clip>> clips_; // By normalised path.
+    std::uint64_t files_turn_ = 0;                          // vfs::GameFileSystem::changed_since.
     std::map<std::pair<std::string, std::pair<float, float>>, Clip> parts_;
     std::map<std::string, std::shared_future<std::optional<float>>> loudness_; // The tracks', by path.
     bool balanced_music_ = false;

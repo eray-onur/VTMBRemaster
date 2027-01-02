@@ -35,7 +35,7 @@ Sizes: S a small round, M a round of its own, L several.
 - **Legacy:** made for the original. Any mod without a manifest, and one whose manifest says `"made_for" "original"`, so that an author can give an old mod a name, a version and needs without its becoming something else.
 - **OpenBL:** has a manifest and does not say that.
 
-All six older mods tried so far come out as Legacy with no change to their folders: the Unofficial Patch, Clan Quest Mod, The Final Nights, Antitribu and both Preludes. The two Preludes' fixes and Hunters of Faith come out as OpenBL.
+All six older mods tried so far come out as Legacy with no change to their folders: the Unofficial Patch, Clan Quest Mod, The Final Nights, Antitribu and both Preludes. Hunters of Faith comes out as OpenBL.
 
 | | Legacy | OpenBL |
 | --- | --- | --- |
@@ -57,7 +57,6 @@ All six older mods tried so far come out as Legacy with no change to their folde
   [ ] Bloodlines Prelude II                 Legacy
   MADE FOR OPENBL
   [x] Hunters of Faith              1.0
-  [ ] Prelude II: Fixes             1.2     needs Bloodlines Prelude II
 ```
 
 (The versions of the legacy mods are examples.) *Move up* and *Move down* stay within a group. The details say in plain words what does not run and what the mod is.

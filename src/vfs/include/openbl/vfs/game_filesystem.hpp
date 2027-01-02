@@ -155,6 +155,10 @@ public:
     // The same for a file made from the others, which are as they were (a
     // map's node graph for the nodes its mods give it: game::Session).
     void set_derived(std::string_view path, std::vector<std::byte> bytes) const;
+    // The files that set_written and set_fresh have changed since `turn`,
+    // which is moved on to now: for who keeps what they read. 0 is the
+    // start. Thread-safe, and cheap when there are none.
+    std::vector<std::string> changed_since(std::uint64_t& turn) const;
 
     // Resolves the content directory for an install root or content dir, or nullopt.
     static std::optional<std::filesystem::path> find_content_dir(const std::filesystem::path& game_dir);
@@ -202,6 +206,8 @@ private:
     std::atomic<bool> any_written_ = false;
     mutable std::map<std::string, std::vector<std::byte>, std::less<>> fresh_; // Under written_mutex_ too.
     mutable std::atomic<bool> any_fresh_ = false;
+    std::atomic<std::uint64_t> turn_ = 0;         // One on with each change.
+    std::map<std::string, std::uint64_t> turns_; // Each changed file's last; under written_mutex_.
     mutable std::mutex models_mutex_;
     mutable std::unordered_map<std::string, std::shared_ptr<const formats::MdlFile>> models_;
 };

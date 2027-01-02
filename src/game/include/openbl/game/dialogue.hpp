@@ -130,7 +130,7 @@ public:
 private:
     void say(int line);
     void follow(const formats::DlgLine& reply);
-    std::optional<std::size_t> find_npc_line(int line) const;
+    std::optional<std::size_t> find_said_line(int line) const; // The NPC's, else any.
     std::optional<std::size_t> find_line(int line) const; // Of any kind.
     // A condition cell as CDialogDependency reads it (Parse, 0x100e8fc0):
     // split once at the first '|' (either), else '&' (both), into at most

@@ -167,6 +167,45 @@ TEST_CASE("Dialogue: replies run to the next NPC line, by their numbers, four at
     CHECK(texts(d) == std::vector<std::string>{"Second.", "Fourth.", "Fifth.", "Seventh."});
 }
 
+// Pick takes the link as the line whatever it leads to (vampire.dll
+// 0x100e4bd0), and get finds it by its number alone (0x100e5690).
+TEST_CASE("Dialogue: a reply can lead to a reply, its own too, for the replies after it") {
+    const std::string dlg =
+        row("1", "Which song?", "#") +
+        row("2", "First.", "0") +
+        row("3", "<More...>", "3", "asked()", "G.Picked = 1") + // Run as a statement when it is said.
+        row("4", "Second.", "0") +
+        row("5", "Third.", "77") + // To no line at all: the end.
+        row("11", "Next.", "#") +
+        row("12", "Beyond.", "0");
+    script::PythonHost host([](std::string_view) -> std::optional<std::string> { return std::nullopt; },
+                            [](std::string_view) {});
+    const sim::Rules rules = test::character_rules();
+    formats::BspFile bsp;
+    bsp.entity_pairs = formats::parse_bsp_entity_pairs(
+        R"({ "classname" "worldspawn" } { "classname" "npc_VPedestrian" "targetname" "dj" "dialogname" "x.dlg" })");
+    sim::World world(bsp, &host);
+    world.set_rules(&rules);
+    world.set_player_character(sim::Character::from_template(rules, "Player_Malkavian", 1));
+    host.bind(&world);
+    world.start();
+    world.spawn_player();
+    REQUIRE(host.exec("G.Asked = 0\ndef asked():\n    G.Asked = G.Asked + 1\n    return 1\n"));
+    game::Dialogue d(formats::parse_dlg(dlg), world, host, 1);
+    REQUIRE(d.active());
+    REQUIRE(texts(d) == std::vector<std::string>{"First.", "<More...>", "Second.", "Third."});
+    CHECK(host.eval("G.Asked") == "1");
+    d.choose(1);
+    REQUIRE(d.active());
+    CHECK(d.npc_line() == 3);
+    CHECK(d.npc_text() == "<More...>");
+    CHECK(host.eval("G.Picked") == "1");
+    CHECK(host.eval("G.Asked") == "2");
+    CHECK(texts(d) == std::vector<std::string>{"Second.", "Third."}); // Up to the next NPC line.
+    d.choose(1);
+    CHECK_FALSE(d.active());
+}
+
 // CDialogDependency (vampire.dll 0x100e8fc0, 0x100e9290, 0x100e94e0,
 // 0x100e9760), process_pc_line and ToStr (0x100e8520, 0x100ea5e0), the
 // links as numbers (read_line_data) and the NPC line's dots (0x100e8060).
