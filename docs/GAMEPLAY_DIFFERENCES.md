@@ -137,7 +137,7 @@ The other pages mark the same things as *OpenBL's*. A new difference in how the 
 | What | In the original | In OpenBL | More |
 |---|---|---|---|
 | **The cops still looking for one on arrival** (agreed) | The line that says so is sent, but as far as is known does not show | It shows, with its sound | [areas.md](scripting/areas.md#coming-to-another-kind) |
-| The console's `map` while a game is played | Starts a new game there, the character lost | The game goes on there: the character, the story and the maps visited are kept (`map NAME anew` starts that map over) | [UI.md](UI.md#going-to-a-map) |
+| The console's `map` while a game is played | Starts a new game there, the character lost | The game goes on there: the character, the story and the maps visited are kept (`map NAME anew` starts that map over; the endings' maps always start over) | [UI.md](UI.md#going-to-a-map) |
 | Slips in the maps | The observatory's stairs, skylights, doors, cable car, timer and the music after the werewolf, and the theatre's stake in the Embrace | Corrected as the map loads | [ORIGINAL_ISSUES.md](ORIGINAL_ISSUES.md#developer-slips-in-code) |
 | Sneaking bonus of a dark place | Saving and loading inside it adds the bonus again, for good (a slip) | It does not | [ORIGINAL_ISSUES.md](ORIGINAL_ISSUES.md#developer-slips-in-code) |
 | Knobs of a door that starts open | Hang where the door would be shut (`ch_lotus_1`; read in its code, not seen) | Are on the door | [locks.md](scripting/locks.md#a-door-the-map-turns) |

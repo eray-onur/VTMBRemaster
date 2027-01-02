@@ -106,6 +106,16 @@ public:
     // the log.
     void turn_on_player(sim::World& world, NpcActions& actions, NpcCombat& combat, sim::EntityId id, float time,
                         std::string_view why);
+    // NPC `id`, fighting the player and made to fear them, leaves its fight
+    // and runs (the Chiropteran Marauder's ScareMinions, vampire.dll
+    // 0x1038fc80). One that does not fight them runs at their sight, as any
+    // that fears them.
+    void scare(sim::World& world, NpcActions& actions, NpcCombat& combat, sim::EntityId id, float time);
+    // NPC `id`, made to fear the player a while and hating them again, is back
+    // in its fight at once: its flight or its cowering is over (the
+    // Chiropteran Marauder's RouseMinions, vampire.dll 0x1038fd40). Nothing
+    // for the dead, nor one that does not hate the player.
+    void rouse(sim::World& world, NpcActions& actions, NpcCombat& combat, sim::EntityId id, float time);
     // Cop `id`, idle, wanders (docs/scripting/reactions.md#cops): to a
     // random node within 4096 units (SCHED_VCOP_WANDER_PATROL), or, to
     // vanish there if the player cannot see it, within 2048

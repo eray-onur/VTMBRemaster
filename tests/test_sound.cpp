@@ -353,12 +353,14 @@ TEST_CASE("ambient_generic: loops, one-shots, silence, volume and fades") {
         sound(name, 5.0);
     }
     sound("bang.wav", 0.3);
+    sound("shout.wav", 0.3);
     formats::write_vpk(tmp.path() / "Vampire" / "pack000.vpk", {});
     const vfs::GameFileSystem files(tmp.path());
 
     const formats::BspFile bsp = map_from(R"({ "classname" "worldspawn" }
 { "classname" "ambient_generic" "targetname" "hum" "message" "Environmental/hum.wav" "health" "6" "radius" "1250" "pitch" "90" "origin" "10 20 30" "spawnflags" "0" }
 { "classname" "ambient_generic" "targetname" "bang" "message" "bang.wav" "health" "10" "radius" "400" "spawnflags" "48" }
+{ "classname" "ambient_generic" "targetname" "shout" "message" "shout.wav" "health" "10" "spawnflags" "33" }
 { "classname" "ambient_generic" "targetname" "radio" "message" "radio.wav" "health" "10" "spawnflags" "17" "flag_force_looping" "1" }
 { "classname" "ambient_generic" "targetname" "wind" "message" "wind.wav" "health" "10" "spawnflags" "16" "fadein" "1" "fadeout" "0.5" "volstart" "2" }
 { "classname" "ambient_generic" "targetname" "gone" "message" "gone.wav" "health" "10" "spawnflags" "0" }
@@ -390,6 +392,13 @@ TEST_CASE("ambient_generic: loops, one-shots, silence, volume and fades") {
     CHECK_FALSE(sound_of(world, "voice.wav"));
     CHECK_FALSE(sound_of(world, "bang.wav"));
     CHECK_FALSE(sound_of(world, "radio.wav"));
+
+    // A one-shot does not start with the map, though spawnflag 16 (silent)
+    // is not set: only its input plays it (0x101ac930).
+    CHECK_FALSE(sound_of(world, "shout.wav"));
+    world.queue_input("shout", "PlaySound", "", 0, sim::kNoEntity, sim::kNoEntity);
+    world.advance(0.0);
+    CHECK(sound_of(world, "shout.wav"));
 
     // A one-shot plays through its file's length, once per PlaySound.
     world.queue_input("bang", "PlaySound", "", 0, sim::kNoEntity, sim::kNoEntity);

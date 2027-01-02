@@ -441,6 +441,8 @@ void ManBat::reset() {
     heavy_ = dead_seen_ = false;
     screech_.reset();
     screech_ended_ = false;
+    scared_.clear();
+    roused_.clear();
     effects_.clear();
     log_.clear();
 }
@@ -528,13 +530,16 @@ void ManBat::scare_minions(sim::World& world, sim::ManBatState& s) {
         if (auto* npc = dynamic_cast<sim::Npc*>(world.entity(id)); npc && alive(world, id)) {
             npc->set_value("player_reaction", "D_FR 10");
             npc->make_oblivious(world, false);
+            scared_.push_back(id);
         }
     }
     world.touch();
 }
 
 void ManBat::rouse_minions(sim::World& world, sim::ManBatState& s) {
-    // RouseMinions (0x1038fd40): awake again, hating it.
+    // RouseMinions (0x1038fd40): awake again, hating it, and in their fight
+    // at once: 0x102ae840 puts each in the combat state and has it choose
+    // its schedule anew, whatever it was at (take_roused).
     if (!std::exchange(s.minions_scared, false)) {
         return;
     }
@@ -542,6 +547,7 @@ void ManBat::rouse_minions(sim::World& world, sim::ManBatState& s) {
         if (auto* npc = dynamic_cast<sim::Npc*>(world.entity(id)); npc && alive(world, id)) {
             npc->make_not_oblivious(world, false);
             npc->set_value("player_reaction", "D_HT 10");
+            roused_.push_back(id);
         }
     }
     world.touch();
@@ -594,15 +600,16 @@ void ManBat::strike(sim::World& world, const sim::Entity& e, const sim::Player& 
 
 void ManBat::animate(sim::World& world, NpcActions& actions, const sim::Entity& e, float time, float turn) {
     (void)e;
+    // (His model's sequences are all named with his own name before.)
     // 0x1038e720: Fly_Flap for 2.3 s and Fly_Glide for 4 in turn, a bank
     // where the way turns more than 30 degrees, the flap while he climbs.
     std::string want;
     if (missile_ != sim::kNoEntity && velocity_[2] >= 30.0f) {
-        want = "Fly_Up_With_Missile";
+        want = "manbat_Fly_Up_With_Missile";
     } else if (turn > 30.0f) {
-        want = "Bank_Left";
+        want = "manbat_Bank_Left";
     } else if (turn < -30.0f) {
-        want = "Bank_Right";
+        want = "manbat_Bank_Right";
     } else {
         if (velocity_[2] >= 30.0f) {
             if (!flapping_) {
@@ -613,11 +620,11 @@ void ManBat::animate(sim::World& world, NpcActions& actions, const sim::Entity& 
             flapping_ = !flapping_;
             wings_since_ = time;
         }
-        want = flapping_ ? "Fly_Flap" : "Fly_Glide";
+        want = flapping_ ? "manbat_Fly_Flap" : "manbat_Fly_Glide";
     }
     if (want != wings_) {
-        if (!actions.loop(world, id_, want, time) && want != "Fly_Flap") {
-            want = "Fly_Flap";
+        if (!actions.loop(world, id_, want, time) && want != "manbat_Fly_Flap") {
+            want = "manbat_Fly_Flap";
             actions.loop(world, id_, want, time);
         }
         wings_ = want;
@@ -1070,8 +1077,8 @@ void ManBat::run(sim::World& world, NpcActions& actions, sim::ManBatState& s, si
         if (step_ == first) {
             scare_minions(world, s);
             e.face(world, yaw_to(at, player.feet()));
-            play("Throw");
-            step_end_ = time + seconds_of("Throw", 1.0f);
+            play("manbat_Throw");
+            step_end_ = time + seconds_of("manbat_Throw", 1.0f);
             ++step_;
             return true;
         }
@@ -1110,14 +1117,14 @@ void ManBat::run(sim::World& world, NpcActions& actions, sim::ManBatState& s, si
             }
             set_flying(world, s, true);
             e.face(world, yaw_to(at, goal_));
-            play("Take_Off");
+            play("manbat_Take_Off");
             const float d = std::max(distance(at, goal_), 1e-3f);
             velocity_ = {(goal_[0] - at[0]) / d * kTakeOffSpeed, (goal_[1] - at[1]) / d * kTakeOffSpeed,
                          std::max((goal_[2] - at[2]) / d, 0.3f) * kTakeOffSpeed};
             stood_ = at;
             stood_since_ = time;
             next();
-            step_end_ = time + seconds_of("Take_Off", 1.0f);
+            step_end_ = time + seconds_of("manbat_Take_Off", 1.0f);
         } else if (step_ == 1) {
             const sim::NpcHull hull = sim::npc_hull(e);
             const formats::Vec3 to{at[0] + velocity_[0] * dt, at[1] + velocity_[1] * dt, at[2] + velocity_[2] * dt};
@@ -1195,10 +1202,10 @@ void ManBat::run(sim::World& world, NpcActions& actions, sim::ManBatState& s, si
             if (fly(world, actions, e, goal_, time, dt, rng) || player.dead()) {
                 e.face(world, yaw_to(at, feet));
                 velocity_ = {};
-                play("Screech");
+                play("manbat_Screech");
                 screech(world, s, player, rng);
                 next();
-                step_end_ = time + seconds_of("Screech", 2.0f);
+                step_end_ = time + seconds_of("manbat_Screech", 2.0f);
             }
         } else if (step_ == 2) {
             if (time >= step_end_) {
@@ -1235,12 +1242,12 @@ void ManBat::run(sim::World& world, NpcActions& actions, sim::ManBatState& s, si
                          goal_[2] + (at[2] - goal_[2]) / d * 10.0f},
                         yaw_to(at, player.feet()));
                 velocity_ = {};
-                play("Melee_Attack");
+                play("manbat_Melee_Attack");
                 struck_ = false;
                 near_ = false;
-                swing(world, actions, "Melee_Attack", time);
+                swing(world, actions, "manbat_Melee_Attack", time);
                 next();
-                step_end_ = time + seconds_of("Melee_Attack", 1.0f);
+                step_end_ = time + seconds_of("manbat_Melee_Attack", 1.0f);
             }
         } else if (time >= step_end_) {
             begin(world, actions, s, Sched::Cleanup, time);
@@ -1351,11 +1358,11 @@ void ManBat::run(sim::World& world, NpcActions& actions, sim::ManBatState& s, si
             if (fly(world, actions, e, goal_, time, dt, rng)) {
                 velocity_ = {};
                 e.face(world, yaw_to(at, feet));
-                play("Melee_Attack");
+                play("manbat_Melee_Attack");
                 swinging_.clear();
                 fighter_.stop();
                 next();
-                step_end_ = time + seconds_of("Melee_Attack", 1.0f);
+                step_end_ = time + seconds_of("manbat_Melee_Attack", 1.0f);
             }
         } else if (step_ == 2) {
             if (time >= step_end_) {
@@ -1409,8 +1416,8 @@ void ManBat::run(sim::World& world, NpcActions& actions, sim::ManBatState& s, si
             velocity_ = {};
             world.play_sound(id_, std::string(kSounds) + "fall.wav", 1.0f, 75);
             wings_.clear();
-            if (!actions.loop(world, id_, "Fall_Idle", time)) {
-                actions.loop(world, id_, "Fly_Glide", time);
+            if (!actions.loop(world, id_, "manbat_Fall_Idle", time)) {
+                actions.loop(world, id_, "manbat_Fly_Glide", time);
             }
             next();
         } else if (step_ == 1) {
@@ -1433,9 +1440,9 @@ void ManBat::run(sim::World& world, NpcActions& actions, sim::ManBatState& s, si
         } else if (step_ == 2) {
             if (time >= step_end_) {
                 // TASK_MANBAT_BREAK_SPOTLIGHT: its activity, at whose end the light goes.
-                play("GetUp");
+                play("manbat_GetUp");
                 next();
-                step_end_ = time + seconds_of("GetUp", 1.0f);
+                step_end_ = time + seconds_of("manbat_GetUp", 1.0f);
             }
         } else if (time >= step_end_) {
             break_spotlight(world, at);

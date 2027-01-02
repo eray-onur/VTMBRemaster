@@ -146,8 +146,46 @@ Npc::Npc(EntityId id, formats::BspEntityPairs kv) : Entity(id, std::move(kv)) {
     }
 }
 
+namespace {
+
+// The weapon in the starting kit of `e`'s template (clandoc's
+// Starting_Equipment, a StartingEquip of items.txt): its first that strikes
+// or shoots. Empty: none.
+std::string kit_weapon(const Rules& rules, const Entity& e) {
+    const std::string name(e.value("stattemplate"));
+    if (std::none_of(rules.templates.begin(), rules.templates.end(),
+                     [&](const formats::CharTemplate& t) { return formats::iequals(t.template_name, name); })) {
+        return {};
+    }
+    const formats::CharTemplate t = formats::resolve_char_template(rules.templates, name);
+    const std::string_view kit = formats::vdata_field(t.attributes, "Starting_Equipment");
+    for (const formats::StartingEquipment& s : rules.items.starting_equipment) {
+        if (kit.empty() || !formats::iequals(s.internal_name, kit)) {
+            continue;
+        }
+        for (const std::string& item : s.items) {
+            const auto def = rules.item_defs.find(item);
+            if (def != rules.item_defs.end() && (melee_item(def->second) || ranged_item(def->second))) {
+                return item;
+            }
+        }
+    }
+    return {};
+}
+
+} // namespace
+
 void Npc::spawn(World& world) {
     Entity::spawn(world);
+    // One the map says nothing of has its template's weapon: the bat's
+    // minions their claws (ManBatMinion), without which they stood where
+    // they were made. Put where OpenBL's NPCs look for their weapon, as the
+    // gargoyle's fists are. ("0" is the map's own no.)
+    if (formats::iequals(classname(), "npc_VHumanCombatant") && value("additionalequipment").empty() && world.rules()) {
+        if (std::string weapon = kit_weapon(*world.rules(), *this); !weapon.empty()) {
+            set_value("additionalequipment", std::move(weapon));
+        }
+    }
     if (croucher_) {
         croucher_->unaware = std::uniform_int_distribution<int>(0, 3)(world.sound_rng()); // RandomInt(0, 3).
     }

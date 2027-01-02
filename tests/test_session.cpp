@@ -17,6 +17,7 @@
 #include "openbl/sim/disciplines.hpp"
 #include "openbl/sim/npc.hpp"
 #include "openbl/sim/player.hpp"
+#include "openbl/sim/scene.hpp"
 #include "openbl/sim/world.hpp"
 #include "openbl/vfs/game_filesystem.hpp"
 #include "test_support.hpp"
@@ -205,6 +206,96 @@ TEST_CASE("Level changes: a session walks out of the White Cloud and back") {
     CHECK(session.level_changes() == 2);
     CHECK(session.world().entity(doomed.front())->removed());
     CHECK(session.world().player()->character()->money == 123);
+}
+
+TEST_CASE("An ending's map starts over each time it is entered: no scene of another ending goes on there") {
+    CHECK(game::starts_over("sp_endsequences_a"));
+    CHECK(game::starts_over("maps/SP_Endsequences_B.bsp"));
+    CHECK(game::starts_over("sp_epilogue"));
+    CHECK_FALSE(game::starts_over("la_ventruetower_3"));
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    game::Session session(fs, {});
+    session.start("sp_endsequences_b");
+    const auto playing = [&](std::string_view scene) {
+        sim::World& w = session.world();
+        for (sim::EntityId id = 0; id < w.entity_count(); ++id) {
+            const auto* s = dynamic_cast<const sim::SceneEntity*>(w.entity(id));
+            if (s && !s->removed() && s->playing() && s->targetname().starts_with(scene)) {
+                return true;
+            }
+        }
+        return false;
+    };
+    const auto run = [&](double seconds) {
+        for (double t = 0; t < seconds; t += 0.05) {
+            session.advance(0.05);
+        }
+    };
+    // The Camarilla's ending under way (the prince's talk starts it), and
+    // the map entered again for the Kuei-jin's, by the console and by a door.
+    for (const bool door : {false, true}) {
+        CAPTURE(door);
+        run(0.5);
+        session.scripts().exec("__main__.G.Story_State=110");
+        const auto start = session.world().find("Start_Prince_Beatdown");
+        REQUIRE(start.size() == 1);
+        session.world().fire_input(start[0], "Trigger", "", sim::kNoEntity, sim::kNoEntity);
+        run(2.0);
+        REQUIRE(playing("camarilla_part1"));
+        session.scripts().exec("__main__.G.Story_State=100");
+        if (door) {
+            session.world().request_level_change("sp_endsequences_b", {});
+            REQUIRE(session.change_level());
+        } else {
+            REQUIRE(session.travel("sp_endsequences_b"));
+        }
+        run(2.0);
+        CHECK(playing("KueiJin_Part1"));
+        CHECK_FALSE(playing("camarilla_part1"));
+    }
+}
+
+TEST_CASE("The endings: the prince's monologue is heard in the Camarilla's only") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    // Regent_monologue: hidden, a one-shot, not marked silent. The Kuei-jin's
+    // ending (100) never names it; the Camarilla's second part plays it.
+    for (const bool camarilla : {false, true}) {
+        CAPTURE(camarilla);
+        game::Session session(fs, {});
+        session.start("sp_endsequences_b");
+        const auto heard = [&] {
+            for (const auto& [id, s] : session.world().sounds()) {
+                if (s.path.find("line1021_col_e") != std::string::npos) {
+                    return true;
+                }
+            }
+            return false;
+        };
+        session.advance(0.05);
+        CHECK_FALSE(heard());
+        session.scripts().exec(camarilla ? "__main__.G.Story_State=110" : "__main__.G.Story_State=100");
+        if (camarilla) {
+            const auto start = session.world().find("Start_Camarilla_Part_2");
+            REQUIRE(start.size() == 1);
+            session.world().fire_input(start[0], "Trigger", "", sim::kNoEntity, sim::kNoEntity);
+        }
+        bool ever = false;
+        for (double t = 0; t < 5.0; t += 0.05) {
+            session.advance(0.05);
+            ever = ever || heard();
+        }
+        CHECK(ever == camarilla);
+    }
 }
 
 TEST_CASE("The console's map: the game goes on in the map named, nothing lost") {

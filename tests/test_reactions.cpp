@@ -1468,6 +1468,56 @@ TEST_CASE("Reactions integration: a noise heard while held or talked to is not a
 
 // Prelude II's security guard walked on to a footstep he had heard through
 // the talk with him and the script after it (the owner's report, 2026-12-31).
+TEST_CASE("Reactions integration: one that fled the player it was made to fear fights at once when roused") {
+    // (The Chiropteran Marauder's minions, scared off for each of his
+    // attacks: docs/scripting/sheriff.md.)
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    Scene s(*dir);
+    sim::World& w = *s.w;
+    s.face(s.cop);
+    sim::Entity* cop = w.entity(s.cop);
+    game::NpcActions actions(s.gfs);
+    game::NpcCombat combat(s.gfs);
+    combat.reset(game::NavGraph::load(s.gfs, "sm_hub_1"));
+    game::NpcReactions reactions;
+    reactions.reset(combat.graph());
+    std::mt19937 rng(1);
+    float t = 0;
+    using State = game::NpcReactions::State;
+    // Roused while it fears them still: nothing.
+    cop->set_value("player_reaction", "D_FR 10");
+    run(s, actions, combat, reactions, t, 0.2f, rng);
+    REQUIRE(reactions.state(s.cop) == State::Fleeing);
+    reactions.rouse(w, actions, combat, s.cop, t);
+    CHECK(reactions.state(s.cop) == State::Fleeing);
+    CHECK_FALSE(combat.fighting(s.cop));
+    // Hating them again.
+    cop->set_value("player_reaction", "D_HT 10");
+    reactions.rouse(w, actions, combat, s.cop, t);
+    CHECK(reactions.state(s.cop) == State::None);
+    CHECK(combat.fighting(s.cop));
+    run(s, actions, combat, reactions, t, 1.0f, rng);
+    CHECK(reactions.state(s.cop) == State::None);
+    CHECK(combat.fighting(s.cop));
+    // Scared off again in the midst of its fight: it leaves it and runs.
+    reactions.scare(w, actions, combat, s.cop, t);
+    CHECK(combat.fighting(s.cop)); // (Not one that hates them.)
+    cop->set_value("player_reaction", "D_FR 10");
+    reactions.scare(w, actions, combat, s.cop, t);
+    CHECK(reactions.state(s.cop) == State::Fleeing);
+    CHECK_FALSE(combat.fighting(s.cop));
+    CHECK(sim::player_disposition(*cop) == sim::Disposition::Fear);
+    run(s, actions, combat, reactions, t, 0.5f, rng);
+    CHECK(reactions.state(s.cop) == State::Fleeing);
+    cop->set_value("player_reaction", "D_HT 10");
+    reactions.rouse(w, actions, combat, s.cop, t);
+    CHECK(combat.fighting(s.cop));
+}
+
 TEST_CASE("Reactions integration: a talk or a script ends the way to a noise, and one that fears the player runs at "
           "their sight") {
     auto game = test::game_dir();

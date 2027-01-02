@@ -21,6 +21,7 @@
 #include <algorithm>
 #include <cmath>
 #include <random>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -535,6 +536,7 @@ TEST_CASE("Sheriff integration: the bat takes off, flies his nodes, falls to a s
     float t = 0.0f;
     std::vector<std::string> log;
     std::size_t blows = 0, screeches = 0;
+    std::set<std::string> played;
     const auto run = [&](float seconds) {
         for (const float end = t + seconds; t < end; t += 1.0f / 60.0f) {
             world.advance(1.0 / 60.0);
@@ -546,6 +548,9 @@ TEST_CASE("Sheriff integration: the bat takes off, flies his nodes, falls to a s
             bat.take_effects();
             screeches += bat.take_screech() ? 1 : 0;
             bat.take_screech_end();
+            if (const auto* now = actions.playing(id)) {
+                played.insert(now->sequence);
+            }
         }
     };
     const auto said = [&](std::string_view what) {
@@ -614,5 +619,116 @@ TEST_CASE("Sheriff integration: the bat takes off, flies his nodes, falls to a s
     CHECK(s.flying);
     CHECK(said("takes off") == 2);
     INFO("blows " << blows << ", screeches " << screeches);
+    // His sequences are found by their names (each has his own before it):
+    // the take-off, the fall, the writhing, and up again before he flies.
+    for (const char* label : {"manbat_Take_Off", "manbat_Fly_Flap", "manbat_Fall_Idle", "manbat_Damaged_Ground",
+                              "manbat_GetUp"}) {
+        CAPTURE(label);
+        CHECK(played.contains(label));
+    }
     CHECK(sim::hit_points(*world.character(id)) > 0);
+}
+
+TEST_CASE("Sheriff integration: the bat's minions have their template's claws and go for the player") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const sim::Rules rules = sim::Rules::load(fs);
+    const auto bsp = formats::parse_bsp(*fs.read("maps/la_ventruetower_3.bsp"));
+    sim::World world(bsp);
+    world.set_rules(&rules);
+    world.set_files(&fs);
+    world.set_player_character(sim::Character::from_template(rules, "Player_Brujah", 1));
+    world.start();
+    sim::Player& player = world.spawn_player();
+    player.unkillable = true;
+    REQUIRE(player.teleport(world, {100, 1209, 212}));
+    for (int i = 0; i < 400 && world.find_by_name("ManBat_Minion").empty(); ++i) {
+        world.advance(0.1); // Its maker's first, 30 s in.
+    }
+    const auto minions = world.find_by_name("ManBat_Minion");
+    REQUIRE(minions.size() == 1);
+    const sim::EntityId id = minions[0];
+    CHECK(world.entity(id)->value("additionalequipment") == "item_w_claws");
+    game::NpcActions actions(fs);
+    game::NpcCombat combat(fs);
+    combat.reset(game::NavGraph::load(fs, "la_ventruetower_3"));
+    CHECK(combat.armed(world, id));
+    std::mt19937 rng(3);
+    std::size_t blows = 0;
+    float t = 0.0f;
+    for (; t < 20.0f && blows == 0; t += 1.0f / 30.0f) {
+        world.advance(1.0 / 30.0);
+        for (const game::NpcBlow& b : combat.update(world, actions, player, t, rng)) {
+            blows += b.attacker == id ? 1 : 0;
+        }
+        actions.update(world, t);
+    }
+    CAPTURE(t);
+    CHECK(combat.fighting(id));
+    CHECK(blows > 0);
+}
+
+TEST_CASE("Sheriff integration: each of the roof's two spotlights, switched on, brings the bat down and is broken") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const sim::Rules rules = sim::Rules::load(fs);
+    const auto bsp = formats::parse_bsp(*fs.read("maps/la_ventruetower_3.bsp"));
+    for (const int first : {1, 2}) {
+        for (const unsigned seed : {3u, 4u}) {
+            CAPTURE(first);
+            CAPTURE(seed);
+            sim::World world(bsp);
+            world.set_rules(&rules);
+            world.set_files(&fs);
+            world.set_player_character(sim::Character::from_template(rules, "Player_Brujah", 1));
+            world.start();
+            sim::Player& player = world.spawn_player();
+            player.unkillable = true;
+            REQUIRE(player.teleport(world, {100, 1209, 212}));
+            world.advance(0.1);
+            const sim::EntityId id = world.find_by_name("ManBat").at(0);
+            game::NpcActions actions(fs);
+            game::ManBat bat(fs);
+            std::mt19937 rng(seed);
+            float t = 0.0f;
+            std::vector<std::string> log;
+            const auto said = [&](std::string_view what) {
+                return std::count_if(log.begin(), log.end(),
+                                     [&](const std::string& l) { return l.find(what) != std::string::npos; });
+            };
+            const auto run_until = [&](std::string_view what, float seconds) {
+                for (const float end = t + seconds; t < end && said(what) == 0; t += 1.0f / 60.0f) {
+                    world.advance(1.0 / 60.0);
+                    bat.update(world, actions, player, t, 1.0f / 60.0f, rng);
+                    actions.update(world, t);
+                    for (std::string& line : bat.take_log()) {
+                        log.push_back(std::move(line));
+                    }
+                    bat.take_effects();
+                    bat.take_screech();
+                    bat.take_screech_end();
+                }
+                return said(what) > 0;
+            };
+            world.fire_input(id, "ScriptUnhide", "", sim::kNoEntity, sim::kNoEntity);
+            run_until("nothing", 2.0f);
+            for (const int light : {first, 3 - first}) {
+                CAPTURE(light);
+                const std::string name = "Spotlight " + std::to_string(light);
+                const sim::EntityId lamp = world.find_by_name(name).at(0);
+                REQUIRE(world.find_by_name("Spotlightbeam " + std::to_string(light)).size() == 1);
+                log.clear();
+                world.entity(lamp)->use(world, player.id());
+                CHECK(run_until("breaks " + name, 120.0f));
+                CHECK(said("is stunned") == 1);
+                CHECK(world.find_by_name("Spotlightbeam " + std::to_string(light)).empty());
+            }
+        }
+    }
 }

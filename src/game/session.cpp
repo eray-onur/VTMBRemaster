@@ -43,6 +43,11 @@ std::string map_name(std::string_view name) {
     return out;
 }
 
+bool starts_over(std::string_view map) {
+    const std::string name = map_name(map);
+    return name.starts_with("sp_endsequences") || name == "sp_epilogue";
+}
+
 Session::Session(const vfs::GameFileSystem& files, SessionOptions options)
     : files_(files), options_(std::move(options)), rules_(sim::Rules::load(files)), group_rules_(files) {
     if (options_.mod_settings) {
@@ -1494,8 +1499,10 @@ bool Session::change_level() {
     dialogue_.reset();
     waiting_talk_.reset();
     talker_ = sim::kNoEntity; // (Its id means nothing in the next map.)
-    Map* to = find(change->map);
-    const bool fresh = !to;
+    Map* const visited = find(change->map);
+    const bool over = starts_over(change->map);
+    const bool fresh = !visited || over;
+    Map* to = visited;
     try {
         if (fresh) {
             to = &load(change->map);
@@ -1513,7 +1520,13 @@ bool Session::change_level() {
         }
         return false;
     }
+    if (over) {
+        saved_maps_.erase(to->name);
+    }
     go_to(*change, *to, fresh);
+    if (fresh && visited) { // (Only now: it may be the map just left.)
+        std::erase_if(maps_, [&](const std::unique_ptr<Map>& m) { return m.get() == visited; });
+    }
     // Each arrival by a level change asks for an autosave (LevelInit,
     // vampire.dll 0x1011a94f: loading with an old level, so the first visit too).
     current_->world->request_autosave();
@@ -1544,6 +1557,7 @@ bool Session::travel(std::string_view name, bool anew) {
         options_.on_level_change();
     }
     Map* const visited = find(to);
+    anew = anew || starts_over(to);
     const bool fresh = anew || !visited;
     Map& next = fresh ? load(to) : *visited;
     if (anew) {

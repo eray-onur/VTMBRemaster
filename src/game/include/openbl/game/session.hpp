@@ -34,6 +34,11 @@ namespace openbl::game {
 // shipped maps use ("hw_hub_1", "hw_hub_1.bsp", "maps/la_hub_1.bsp"):
 // "hw_hub_1", lowercase.
 std::string map_name(std::string_view name);
+// Whether `map` starts over each time it is entered, whatever it was left
+// like: the endings' (OpenBL's, docs/UI.md#going-to-a-map). Such a map
+// starts an ending by G.Story_State as it loads; entered again as it was
+// left, the scene of the one seen before went on with it.
+bool starts_over(std::string_view map);
 
 // What loading a save (or entering a map it holds) did to the map's entities.
 struct LoadedEntities {
@@ -121,7 +126,8 @@ public:
     // starts a new game, docs/UI.md#console): a level change to that map's
     // player start, whatever the player is in the midst of. The character,
     // the scripts' G and the maps visited stay as they are; `anew`: but that
-    // map, which is as if never visited. The dead get up, unhurt. No
+    // map, which is as if never visited, and so the endings' (starts_over).
+    // The dead get up, unhurt. No
     // autosave is asked for. False if there is no such map; throws
     // std::runtime_error if it cannot be loaded.
     bool travel(std::string_view map, bool anew = false);

@@ -183,6 +183,13 @@ public:
     std::optional<Screech> take_screech() { return std::exchange(screech_, std::nullopt); }
     // Its effects over (0x1038f020: their time up, or his death).
     bool take_screech_end() { return std::exchange(screech_ended_, false); }
+    // The minions scared off since the last call (ScareMinions, 0x1038fc80):
+    // one fighting the player leaves it and runs (NpcReactions::scare).
+    std::vector<sim::EntityId> take_scared() { return std::exchange(scared_, {}); }
+    // The minions roused since the last call (RouseMinions, 0x1038fd40): each
+    // is to be back in its fight with the player at once, its flight over
+    // (NpcReactions::rouse).
+    std::vector<sim::EntityId> take_roused() { return std::exchange(roused_, {}); }
 
     // The next flight node's number after `n` among `count` (0x1038e480:
     // n + 1, back to 1 past the last).
@@ -301,6 +308,7 @@ private:
     bool dead_seen_ = false;
     std::optional<Screech> screech_;
     bool screech_ended_ = false;
+    std::vector<sim::EntityId> scared_, roused_;
     std::vector<Effect> effects_;
     std::vector<std::string> log_;
 };

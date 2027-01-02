@@ -381,6 +381,37 @@ void NpcReactions::turn_on_player(sim::World& world, NpcActions& actions, NpcCom
     log_.push_back(name_of(*e) + " attacks (" + std::string(why) + ")");
 }
 
+void NpcReactions::scare(sim::World& world, NpcActions& actions, NpcCombat& combat, sim::EntityId id, float time) {
+    sim::Entity* e = world.entity(id);
+    const sim::Character* c = e ? world.character(id) : nullptr;
+    if (!c || sim::dead(*c) || sim::player_disposition(*e) != sim::Disposition::Fear || !combat.fighting(id)) {
+        return;
+    }
+    const std::string fears(e->value("player_reaction"));
+    combat.stop_hating(world, actions, id);
+    e->set_value("player_reaction", fears);
+    if (combat.fighting(id)) {
+        return; // Another than the player.
+    }
+    begin(world, actions, id, npcs_[id], State::Fleeing, time);
+    log_.push_back(name_of(*e) + " flees (scared off)");
+}
+
+void NpcReactions::rouse(sim::World& world, NpcActions& actions, NpcCombat& combat, sim::EntityId id, float time) {
+    sim::Entity* e = world.entity(id);
+    const sim::Character* c = e ? world.character(id) : nullptr;
+    if (!c || sim::dead(*c) || sim::player_disposition(*e) != sim::Disposition::Hate) {
+        return;
+    }
+    if (const State was = state(id); was == State::Fleeing || was == State::Cowering) {
+        begin(world, actions, id, npcs_[id], State::None, time);
+        log_.push_back(name_of(*e) + " runs no more (roused)");
+    }
+    if (combat.armed(world, id)) {
+        combat.provoke(world, id);
+    }
+}
+
 void NpcReactions::wander(sim::World& world, NpcActions& actions, sim::EntityId id, bool vanish, float time,
                           std::mt19937& rng) {
     const sim::Entity* e = world.entity(id);

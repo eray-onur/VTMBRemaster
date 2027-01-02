@@ -15607,6 +15607,12 @@ private:
             for (const std::string& line : manbat_.take_log()) {
                 std::cout << "combat: " << line << "\n";
             }
+            for (const sim::EntityId minion : manbat_.take_scared()) {
+                npc_reactions_.scare(*simulation_, npc_actions_, npc_combat_, minion, time);
+            }
+            for (const sim::EntityId minion : manbat_.take_roused()) {
+                npc_reactions_.rouse(*simulation_, npc_actions_, npc_combat_, minion, time);
+            }
             if (const auto screech = manbat_.take_screech()) {
                 // Screech (0x1038e9c0): UTIL_ScreenShake (2.5 units, 0.2 a
                 // second, 3 s, everywhere); the knockback away from him (the

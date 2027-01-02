@@ -604,7 +604,7 @@ These keep the value a script gives them but change nothing in OpenBL (`cvarlist
 *OpenBL's* (the owner's wish, 2027-01-01). In the original `map` starts a new game: a new character, and nothing of the last one. In OpenBL it does that only from the main menu. While a game is played, it is a level change to that map's player start, and the game goes on there:
 
 - **Kept:** the character as it is (sheet, experience, Humanity, Masquerade, blood and wounds, money, items, ammunition, quests, disciplines in force), what is in hand, the view, the cheats, and the scripts' variables (`G`, so `G.Story_State` stays what it was).
-- **The maps** already visited are as they were left. `map NAME anew` starts that one map over, also the one the player is in.
+- **The maps** already visited are as they were left. `map NAME anew` starts that one map over, also the one the player is in. The endings' maps (`sp_endsequences_a`, `sp_endsequences_b`, `sp_epilogue`) start over each time they are entered, by a door too (`game::starts_over`). They were as they were left: the scene of the ending seen before went on, and the map, which starts an ending by `G.Story_State` as it loads, began the other one over it (2027-01-02).
 - **It can be used at any time.** A conversation, a scene, a feed, a stealth kill, a frenzy, a lock, a computer or a bomb being planted ends as the player goes, and the dead get up unhurt.
 - **No autosave** is made on arrival, as jumping about would push the real ones out.
 - A new character: New Game, or `disconnect` and then `map NAME`. `map sp_genesisdevice_1`, the box New Game makes the character in, starts a new game too, as does `map` while a character is being made.

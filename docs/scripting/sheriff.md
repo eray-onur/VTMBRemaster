@@ -82,11 +82,13 @@ Checked off the screen on 2027-01-01: each of the three, the bats with the playe
 
 **The cop toss** (`SCHED_MANBAT_COP_TOSS`): the nearest entity named `Cop` flown at as the player is; reached, he plays `Melee_Attack`, and at its end the cop is removed and a thing of the cop's model hangs from his foot instead, which he carries to a dive point and throws as a missile.
 
-**Minions.** `ScareMinions` (`0x1038fc80`) makes every living `ManBat_Minion` fear his enemy and oblivious; `RouseMinions` (`0x1038fd40`) wakes them and has them hate it again. So they keep clear while he attacks.
+**Minions.** `ScareMinions` (`0x1038fc80`) makes every living `ManBat_Minion` fear his enemy and oblivious; `RouseMinions` (`0x1038fd40`) wakes them, has them hate it again and puts each straight into its fight (`0x102ae840`: the combat state, and its schedule chosen anew, whatever it was at). So they keep clear while he attacks and come back after (`NpcReactions::scare`, `NpcReactions::rouse`). Their weapon is their template's: `ManBatMinion`'s starting kit (`items.txt`'s `StartingEquip`) is `item_w_claws`, and their maker names none. Until 2027-01-02 OpenBL gave an NPC only the weapon its map names, so they stood where they were made, and once scared off went on cowering (the owner's report); an `npc_VHumanCombatant` of which the map says nothing takes the first weapon of its template's kit now (`Npc::spawn`). No other in the game's maps is such a one; `sm_hub_1`'s Chunk and `sm_medical_1`'s `clinic_guard` have `additionalequipment` 0 and a kit with an anaconda in vanilla's tables, and whether the original arms them was not checked.
 
-**The spotlights.** A beam touched sends `ManBatStun` (`0x1038fa50`): `SCHED_MANBAT_FLY_STUN`. He drops what he carries, falls to `ManBat Landpoint` in an arc (`fall.wav`), writhes there for 10 s (`ACT_MANBAT_WRITHE`), then plays his next activity, at whose end (`0x1038d865`) the nearest entity named `Spotlight *` takes its skin 2 at once (`SetSkinFadeTime` 0, `FadeToSkin` 2) and is locked (`CPropSwitch`'s `Lock`), and the nearest `Spotlightbeam <n>` of its number is removed, so each light serves once. Then he takes off again. He does not collide with the beams (`lbeam*`).
+**The spotlights.** A beam touched sends `ManBatStun` (`0x1038fa50`): `SCHED_MANBAT_FLY_STUN`. He drops what he carries, falls to `ManBat Landpoint` in an arc (`fall.wav`), writhes there for 10 s (`ACT_MANBAT_WRITHE`), then gets up (`ACT_GETUP_BACK`, `0x1054`), at whose end (`0x1038d865`) the nearest entity named `Spotlight *` takes its skin 2 at once (`SetSkinFadeTime` 0, `FadeToSkin` 2) and is locked (`CPropSwitch`'s `Lock`), and the nearest `Spotlightbeam <n>` of its number is removed, so each light serves once. Then he takes off again. He does not collide with the beams (`lbeam*`).
 
 **His death.** Only the player's blow takes him under 25 health (`0x1038e880`). Killed (`0x1038e8c0`), the screech's effects end, what he carries drops, the minions go in and he falls. The map's `OnDeath` does the rest.
+
+**His sequences** are named here as the schedules mean them; in `manbat.mdl` each has his name before it (`manbat_GetUp`, `manbat_Fly_Flap`). Until 2027-01-02 OpenBL asked for them without it and found none: he kept the pose he had, writhing in the air after his first stun, and as his blows are his sequences' hit records, neither his body nor his claw ever struck (the owner's report).
 
 **`ManBatFlyBegin`** (`0x1038fa90`) with a count: `SCHED_MANBAT_FLY_SCRIPT`, a flight along `ManBat Script Node 1` to the count. The map does not send it.
 
@@ -95,7 +97,7 @@ Checked off the screen on 2027-01-01: each of the three, the bats with the playe
 - His body and his claw strike the player once a pass, and are stepped only within 400 units of them; they strike nobody else (the cops are his to throw).
 - What he throws hurts the player it strikes (`game::ThrownObject`: 24 bashing dice, as Zygaena's fish), and the taxi bursts where its flight ends, by its `explosion_params`.
 - A blow of 20 points or more is the heavy damage that breaks a swoop or a claw off, as for other NPCs.
-- The stun's fall is a parabola from where he is to the landing point; the activity before the spotlight breaks is `GetUp`.
+- The stun's fall is a parabola from where he is to the landing point.
 - A new map or a loaded game starts with the screech's effects over.
 - A thing whose model has no physics shape is not taken up (the attack goes on to the next node); a cop taken is still gone.
 - While the change's scene plays he is the scene's (`logic_choreo`), as any actor with its AI off; his first schedule begins where it leaves him.
@@ -105,3 +107,5 @@ Checked off the screen on 2027-01-01: each of the three, the bats with the playe
 Not built: `SCHED_MANBAT_FLY_END` (nothing chooses it), the debug cvars `manbat_screech_always` and `sheriff_force_teleport`, his not colliding with the beams (`lbeam*`: a flier here collides with the map alone).
 
 **Checked in scripted game runs** (2026-12-26, after the fight's own): his death, whose `OnDeath` runs `logic_zap_to_chambers` (the fade, `RemoveDisciplinesNow` on the player, and `ending_a_or_b` showing the `trigger_changelevel` the player stands in), loads the ending's map (`sp_endsequences_a` for a story state that is not the other ending's); a save made 24 s in, the bat in flight, loads with him flying and attacking on (`sim::ManBatState`); the change's scene for a woman (`Manbat_Trans_Female.mdl`) plays and leaves her on the roof as it leaves a man. Not tried: play in real time.
+
+**Checked off the screen on 2027-01-02**, under the Unofficial Patch: the whole fight with both spotlights switched on one after the other. Each brings him down, he writhes, gets up, breaks it and flies off with his wings; his body, his claw and what he throws strike; the minions run up, claw, run off as he attacks and come back. In tests the lights in either order, two fights each.

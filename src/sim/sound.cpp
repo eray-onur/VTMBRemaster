@@ -1201,8 +1201,8 @@ private:
 // Half-Life's and Source's play it, with Bloodlines' additions. "health" is
 // the volume (0..10), "radius" how far it is heard (spawnflag 1: everywhere),
 // "pitch" its pitch (100 normal). Spawnflag 16 starts it silent; spawnflag 32
-// marks it as played once, otherwise it is a looping sound that stays on
-// until stopped, though the file only loops if it marks a loop or
+// marks it as played once, and then it never starts with the map; otherwise it
+// is a looping sound that stays on until stopped, though the file only loops if it marks a loop or
 // "flag_force_looping" is set. "fadein" and "fadeout" (seconds for the full
 // range, in 0.2 s steps of a whole hundredth: vampire.dll's int(20 /
 // seconds)) ramp it from "volstart" when it starts and to nothing when it
@@ -1213,8 +1213,11 @@ private:
 class AmbientGeneric final : public Entity {
 public:
     AmbientGeneric(EntityId id, formats::BspEntityPairs kv) : Entity(id, std::move(kv)) {
-        active_ = (spawnflags() & 16) == 0;
         looping_ = number("flag_force_looping") != 0 || (spawnflags() & 32) == 0;
+        // Only a looping one starts with the map (its Precache, 0x101ac930:
+        // m_fActive is set without spawnflag 16 and with +0x4bd, looping);
+        // a one-shot waits for its input, whatever spawnflag 16 says.
+        active_ = looping_ && (spawnflags() & 16) == 0;
         volrun_ = std::clamp(static_cast<int>(number("health", 10)) * 10, 0, 100);
         volstart_ = std::clamp(static_cast<int>(number("volstart")), 0, 10) * 10;
         fadein_ = step_for(number("fadein"));
