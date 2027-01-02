@@ -1,17 +1,18 @@
 // The air of a burning forest (docs/RENDERING.md#fire-air): what the pictures
-// of Griffith Park's fire stand for, and the embers and flakes made of them.
+// of Griffith Park's fire stand for, and the ash and the sparks that drift in it.
 
 #include "openbl/render/fire_sparks.hpp"
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <vector>
 
 using namespace openbl;
 using render::fire_picture;
 using render::FirePicture;
-using render::scatter_sparks;
+using render::FireDrift;
 using render::Spark;
 
 TEST_CASE("Fire air: a wide filled picture is smoke, a wide one of a few dots a handful of ash, a small one an ember") {
@@ -22,43 +23,66 @@ TEST_CASE("Fire air: a wide filled picture is smoke, a wide one of a few dots a 
     CHECK(fire_picture(4.0f, 4.0f, 0.11f) == FirePicture::Ember);
 }
 
-TEST_CASE("Fire air: embers and flakes keep their places for as long as their particle lives, and none is where none may be") {
-    particles::ParticleQuad q;
-    q.position = {100.0f, 200.0f, 300.0f};
-    q.width = 160.0f;
-    q.height = 200.0f;
-    q.color = {0.5f, 0.2f, 0.1f};
-    q.id = 7;
-    std::vector<Spark> first, again, other, outside, none;
-    scatter_sparks(q, FirePicture::Flakes, {}, first);
-    REQUIRE(first.size() > 4);
-    for (const Spark& s : first) {
-        CHECK(s.ash);
-        CHECK(s.strength == doctest::Approx(0.5f));
-        for (std::size_t k = 0; k < 3; ++k) {
-            CHECK(std::fabs(s.origin[k] - q.position[k]) <= 100.0f);
+TEST_CASE("Fire air: ash falls, sparks fly up and cool, both stay about the player, and none is under a roof") {
+    FireDrift drift;
+    particles::Vec3 eye{100.0f, 200.0f, 300.0f};
+    const float dt = 1.0f / 60.0f;
+    double fall = 0, rise = 0;
+    std::size_t flakes = 0, sparks = 0;
+    for (int i = 0; i < 300; ++i) {
+        eye[0] += 200.0f * dt; // At a run.
+        drift.update(eye, dt, {}, {});
+        for (const Spark& s : drift.sparks()) {
+            (s.ash ? fall : rise) += s.velocity[2];
+            ++(s.ash ? flakes : sparks);
+            REQUIRE(std::fabs(s.origin[0] - eye[0]) <= 761.0f);
+            REQUIRE(std::fabs(s.origin[2] - eye[2]) <= 421.0f);
+            REQUIRE(s.strength <= 1.0f);
+            REQUIRE(s.heat >= 0.0f);
         }
     }
-    q.position[2] -= 10.0f; // It fell: all of it fell.
-    scatter_sparks(q, FirePicture::Flakes, {}, again);
-    REQUIRE(again.size() == first.size());
-    for (std::size_t i = 0; i < first.size(); ++i) {
-        CHECK(again[i].origin[0] == doctest::Approx(first[i].origin[0]));
-        CHECK(again[i].origin[2] == doctest::Approx(first[i].origin[2] - 10.0f));
-        CHECK(again[i].seed == first[i].seed);
+    CHECK(fall / flakes < -12.0);
+    CHECK(fall / flakes > -45.0);
+    CHECK(rise / sparks > 20.0);
+    CHECK(flakes / 300 > 900); // As many at a run as standing.
+    CHECK(sparks / 300 > 200);
+    CHECK(drift.sparks().size() <= FireDrift::kCount);
+
+    // None past a wall (x under the eye's), once each has been looked at.
+    const float wall = eye[0];
+    for (int i = 0; i < 60; ++i) {
+        drift.update(eye, dt, {}, [&](const particles::Vec3& p) { return p[0] < wall; });
     }
-    q.id = 8;
-    scatter_sparks(q, FirePicture::Flakes, {}, other);
-    CHECK(other.front().origin[0] != first.front().origin[0]);
-    // None past a wall (x under 100).
-    scatter_sparks(q, FirePicture::Flakes, [](const particles::Vec3& p) { return p[0] < 100.0f; }, outside);
-    CHECK(outside.size() < other.size());
-    for (const Spark& s : outside) {
-        CHECK(s.origin[0] >= 100.0f);
+    for (const Spark& s : drift.sparks()) {
+        CHECK(s.origin[0] >= wall - 25.0f); // (On its way out of sight.)
     }
-    // Smoke has none, nor what does not show.
-    scatter_sparks(q, FirePicture::Smoke, {}, none);
-    q.color = {};
-    scatter_sparks(q, FirePicture::Ember, {}, none);
-    CHECK(none.empty());
+    // Everything indoors: nothing at all. And it stands still with the clock.
+    for (int i = 0; i < 60; ++i) {
+        drift.update(eye, dt, {}, [](const particles::Vec3&) { return true; });
+    }
+    CHECK(drift.sparks().empty());
+}
+
+TEST_CASE("Fire air: nothing moves while the clock stands, and a fire carries the ash near it up") {
+    FireDrift drift;
+    const particles::Vec3 eye{};
+    drift.update(eye, 1.0f / 60.0f, {}, {});
+    const std::vector<Spark> before = drift.sparks();
+    drift.update(eye, 0.0f, {}, {});
+    REQUIRE(drift.sparks().size() == before.size());
+    for (std::size_t i = 0; i < before.size(); ++i) {
+        CHECK(drift.sparks()[i].origin == before[i].origin);
+    }
+    const render::Blaze fire{{0.0f, 0.0f, 0.0f}, 130.0f, 1.0f};
+    drift.update(eye, 1.0f / 60.0f, std::span(&fire, 1), {});
+    double by_it = 0;
+    int n = 0;
+    for (const Spark& s : drift.sparks()) {
+        if (s.ash && std::hypot(s.origin[0], s.origin[1], s.origin[2]) < 100.0f) {
+            by_it += s.velocity[2];
+            ++n;
+        }
+    }
+    REQUIRE(n > 5);
+    CHECK(by_it / n > 15.0);
 }

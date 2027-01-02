@@ -2,9 +2,9 @@
 
 // The air of a burning forest (OpenBL's; docs/RENDERING.md#fire-air), in
 // place of the pictures Griffith Park's fire hangs about the player: smoke
-// drawn once over the view, lit by the fires, and embers and flakes of ash
-// (shaders/fire_air.hlsl). What the effect's pictures stand for:
-// fire_sparks.hpp. render::ParticleRenderer draws it.
+// drawn once over the view, lit by the fires, and sparks and flakes of ash
+// (shaders/fire_air.hlsl). What the effect's pictures stand for, and how
+// those move: fire_sparks.hpp. render::ParticleRenderer draws it.
 
 #include "openbl/render/fire_sparks.hpp"
 #include "openbl/render/fog.hpp"
@@ -16,19 +16,13 @@
 
 namespace openbl::render {
 
-struct Blaze {
-    particles::Vec3 origin{};
-    float size = 0.0f;
-    float strength = 1.0f;
-};
-
 struct FireAirFrame {
     float amount = 0.0f; // 0 to 1.
     float time = 0.0f;
     float begins = 0.0f; // No smoke nearer than this: the player is indoors.
     std::array<float, 3> colour{1.0f, 0.4f, 0.1f};
     std::vector<Blaze> blazes; // At most kMaxBlazes.
-    std::vector<Spark> sparks; // At most kMaxFireSparks.
+    FireDrift drift;
 };
 
 class FireAir {

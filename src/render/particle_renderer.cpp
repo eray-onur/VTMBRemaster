@@ -677,6 +677,7 @@ void ParticleRenderer::update_fire_air(const std::array<float, 3>& eye, float dt
     const float out = !world_.outdoors || world_.outdoors(eye) ? 1.0f : 0.0f;
     outdoors_ = outdoors_ < 0.0f || dt <= 0.0f ? (outdoors_ < 0.0f ? out : outdoors_)
                                                : outdoors_ + (out - outdoors_) * std::min(dt * 2.0f, 1.0f);
+    bool any = false;
     for (Emitter& em : emitters_) {
         if (em.removed || em.placement.precipitation_bounds <= 0 || em.placement.player_box || em.frame || em.skybox) {
             em.air = 0.0f;
@@ -691,25 +692,25 @@ void ParticleRenderer::update_fire_air(const std::array<float, 3>& eye, float dt
         if (em.burning_air) {
             const float wanted = em.hidden || em.stopped ? 0.0f : 1.0f;
             em.air += std::clamp(wanted - em.air, -dt * 0.4f, dt * 0.4f);
+            any = any || em.air > 0.0f;
         }
+    }
+    if (any) {
+        gather_blazes(eye);
+        air_frame_.drift.update(eye, dt, air_frame_.blazes,
+                                [&](const particles::Vec3& p) { return world_.outdoors && !world_.outdoors(p); });
+    } else {
+        air_frame_.drift.clear();
     }
 }
 
-void ParticleRenderer::draw_fire_air(rhi::CommandList& cmd, const Emitter& em) {
-    FireAirFrame& f = air_frame_;
-    f.amount = em.air;
-    f.time = time_;
-    f.begins = FireAir::kIndoors * (1.0f - std::clamp(outdoors_, 0.0f, 1.0f));
-    f.blazes.clear();
-    f.sparks.clear();
-    for (const particles::ParticleQuad& q : em.made) {
-        scatter_sparks(q, fire_picture(q.width, q.height, filled(*q.sprite)),
-                         [&](const particles::Vec3& p) { return world_.outdoors && !world_.outdoors(p); }, f.sparks);
-    }
+void ParticleRenderer::gather_blazes(const std::array<float, 3>& eye) {
+    std::vector<Blaze>& blazes = air_frame_.blazes;
+    blazes.clear();
     // What burns: the map's fires that are lit now, in the 3D skybox at the
     // size and the place they stand for.
     for (const Emitter& fire : emitters_) {
-        if (&fire == &em || fire.removed || fire.hidden || fire.stopped || fire.made.empty() || fire.frame ||
+        if (fire.removed || fire.hidden || fire.stopped || fire.made.empty() || fire.frame ||
             fire.placement.precipitation_bounds > 0 || lower(fire.definition).find("fire") == std::string::npos) {
             continue;
         }
@@ -721,13 +722,19 @@ void ParticleRenderer::draw_fire_air(rhi::CommandList& cmd, const Emitter& em) {
         b.size = 130.0f * std::min(scale, 6.0f);
         b.origin[2] += b.size;
         b.strength = fire.skybox ? 0.6f : 1.0f; // (Three stand close together there.)
-        f.blazes.push_back(b);
+        blazes.push_back(b);
     }
-    const auto& eye = pass_eye_;
     const auto distance = [&](const Blaze& b) {
         return std::hypot(b.origin[0] - eye[0], b.origin[1] - eye[1], b.origin[2] - eye[2]);
     };
-    std::sort(f.blazes.begin(), f.blazes.end(), [&](const Blaze& a, const Blaze& b) { return distance(a) < distance(b); });
+    std::sort(blazes.begin(), blazes.end(), [&](const Blaze& a, const Blaze& b) { return distance(a) < distance(b); });
+}
+
+void ParticleRenderer::draw_fire_air(rhi::CommandList& cmd, const Emitter& em) {
+    FireAirFrame& f = air_frame_;
+    f.amount = em.air;
+    f.time = time_;
+    f.begins = FireAir::kIndoors * (1.0f - std::clamp(outdoors_, 0.0f, 1.0f));
     if (!fire_air_) {
         fire_air_ = std::make_unique<FireAir>(device_);
     }

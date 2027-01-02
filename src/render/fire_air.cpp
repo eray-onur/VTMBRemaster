@@ -14,6 +14,7 @@ namespace openbl::render {
 namespace {
 
 constexpr std::size_t kHeader = 20; // float4s (shaders/fire_air.hlsl).
+constexpr std::size_t kRows = 3;    // A spark's.
 
 struct PushConstants {
     float view_projection[16];
@@ -78,8 +79,9 @@ void FireAir::draw(rhi::CommandList& cmd, const std::array<float, 16>& view_proj
         depth_ = &depth;
     }
     const std::size_t blazes = std::min(frame.blazes.size(), kMaxBlazes);
-    const std::size_t sparks = std::min(frame.sparks.size(), kMaxFireSparks);
-    data_.assign((kHeader + sparks * 2) * 4, 0.0f);
+    const std::vector<Spark>& drift = frame.drift.sparks();
+    const std::size_t sparks = std::min(drift.size(), kMaxFireSparks);
+    data_.assign((kHeader + sparks * kRows) * 4, 0.0f);
     const auto row = [&](std::size_t r, float x, float y, float z, float w) {
         float* d = data_.data() + r * 4;
         d[0] = x, d[1] = y, d[2] = z, d[3] = w;
@@ -98,9 +100,15 @@ void FireAir::draw(rhi::CommandList& cmd, const std::array<float, 16>& view_proj
         row(5 + i * 2, b.strength, 0, 0, 0);
     }
     for (std::size_t i = 0; i < sparks; ++i) {
-        const Spark& s = frame.sparks[i];
-        row(kHeader + i * 2, s.origin[0], s.origin[1], s.origin[2], s.size);
-        row(kHeader + i * 2 + 1, s.seed, s.strength, s.ash ? 1.0f : 0.0f, 0);
+        const Spark& s = drift[i];
+        const std::size_t r = kHeader + i * kRows;
+        row(r, s.origin[0], s.origin[1], s.origin[2], s.size);
+        row(r + 1, s.seed, s.strength, s.ash ? 1.0f : 0.0f, s.heat);
+        if (s.ash) {
+            row(r + 2, s.tilt, s.yaw, 0, 0);
+        } else {
+            row(r + 2, s.velocity[0], s.velocity[1], s.velocity[2], 0);
+        }
     }
     PushConstants pc{};
     std::memcpy(pc.view_projection, view_projection.data(), sizeof(pc.view_projection));

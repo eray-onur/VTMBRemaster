@@ -164,6 +164,7 @@ private:
     // How much of a sprite's picture is filled, 0 to 1 (its mean alpha).
     float filled(const std::string& name);
     void update_fire_air(const std::array<float, 3>& eye, float dt);
+    void gather_blazes(const std::array<float, 3>& eye); // Into air_frame_.
     void draw_fire_air(rhi::CommandList& cmd, const Emitter& em);
     // Makes `em`'s particles ready to draw, carried out of its view frame if it has one.
     void collect_quads(Emitter& em) const;

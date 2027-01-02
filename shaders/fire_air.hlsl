@@ -3,16 +3,17 @@
 // ps_smoke: once over the view, by how far away what is seen lies: a thin
 // even haze, four sheets of drifting smoke standing at set distances, each
 // read from noise fixed in the world, and the light the fires throw into it.
-// vs_spark/ps_spark: embers, glowing points with a faint halo, and flakes of
-// ash, tumbling.
+// vs_spark/ps_spark: sparks, glowing streaks with a faint halo, and flakes of
+// ash lying in the world as they rock and tumble (render::FireDrift).
 //
 // Shader data (float4s), a header of kHeader and then the sparks:
 //   0: amount, time, where the smoke begins (units), blazes
 //   1: the fire's colour rgb, a pixel's width at view depth 1
 //   2: fog start, end, water z, eye z   3: fog colour rgb, mode
 //   4..19: blazes, two each: origin and size; strength, unused
-// A spark, two each: origin and size; its own number (0..1), how strong it
-// is, kind (0 an ember, 1 ash), speed up.
+// A spark, three each: origin and size; its own number (0..1), how strong it
+// is, kind (0 a spark, 1 ash), a spark's heat; its velocity, or a flake's
+// tilt and yaw (radians).
 
 #include "color.hlsli"
 
@@ -144,78 +145,115 @@ float4 ps_smoke(SmokeOutput input) : SV_Target {
     return float4(max(colour + grain, 0.0), 1.0 - through) * amount;
 }
 
-// ---- Embers and ash ----
+// ---- Sparks and ash ----
 
 struct SparkOutput {
     float4 position : SV_Position;
-    [[vk::location(0)]] float2 uv : TEXCOORD0;
+    [[vk::location(0)]] float2 uv : TEXCOORD0;                     // Ash: -1..1 across it; a spark: units from its middle.
     [[vk::location(1)]] nointerpolation float4 colour : COLOR0;
-    [[vk::location(2)]] nointerpolation float2 kind : TEXCOORD1; // 1 ash; how much of the quad the point itself is.
+    [[vk::location(2)]] nointerpolation float4 shape : TEXCOORD1;  // Ash: 1, its number, how soft its edge is, its rim's glow;
+                                                                   // a spark: 0, half its streak, its radius, its halo.
 };
 
+static const float kShutter = 0.03; // How long a spark draws its streak, seconds.
+
 SparkOutput vs_spark(VSInput input) {
-    const uint i = kHeader + (uint)input.corner.z * 2;
-    const float4 a = data[i], b = data[i + 1];
+    const uint i = kHeader + (uint)input.corner.z * 3;
+    const float4 a = data[i], b = data[i + 1], c = data[i + 2];
     const float seed = b.x, t = now();
     const bool ash = b.z > 0.5;
-    // Carried about by the eddies of the hot air.
-    const float3 swing = float3(sin(t * 1.1 + seed * 40.0 + a.z * 0.021), cos(t * 0.9 + seed * 57.0 + a.x * 0.017),
-                                sin(t * 1.7 + seed * 23.0 + a.y * 0.019));
-    const float3 centre = a.xyz + swing * (ash ? float3(9.0, 9.0, 4.0) : float3(13.0, 13.0, 9.0));
+    const float3 centre = a.xyz;
     SparkOutput o = (SparkOutput)0;
     const float4 at = mul(pc.view_projection, float4(centre, 1.0));
-    const float near = smoothstep(18.0, 60.0, at.w);
+    const float near = ash ? smoothstep(9.0, 26.0, at.w) : smoothstep(14.0, 45.0, at.w);
     const float fog = fog_amount(at.w, centre.z, data[3], data[2]);
     const float strength = b.y * near * (1.0 - fog) * data[0].x;
     if (at.w < 4.0 || strength <= 0.0) {
         o.position = float4(0, 0, 2, 1); // Clipped.
         return o;
     }
-    // At least a pixel and a half wide, its light spread over that.
     const float pixel = at.w * data[1].w;
-    const float radius = max(a.w, pixel * 0.9);
-    const float thin = max((a.w / radius) * (a.w / radius), 0.12);
-    const float3 x = normalize(pc.view_projection[0].xyz), y = normalize(pc.view_projection[1].xyz);
-    const float turn = seed * 6.2831853 + t * (1.5 + 3.0 * frac(seed * 7.7)) * (frac(seed * 13.1) > 0.5 ? 1.0 : -1.0);
-    const float s = sin(turn), c = cos(turn);
-    float2 local = input.corner.xy;
+    const float3 to_eye = normalize(pc.eye.xyz - centre);
+    float3 place;
     if (ash) {
-        // A flake: it turns, and shows its edge as it tumbles.
-        local.x *= 0.25 + 0.75 * abs(sin(t * (2.0 + 3.0 * seed) + seed * 31.0));
-        local = float2(c * local.x - s * local.y, s * local.x + c * local.y) * radius;
-        float glow = 0.0;
+        // At least a pixel and a half wide, thinner for it.
+        const float radius = max(a.w, pixel * 0.8);
+        const float thin = (a.w / radius) * (a.w / radius);
+        // Flat in the world: level, then leant by its tilt to the side of its yaw.
+        const float3 side = float3(-sin(c.y), cos(c.y), 0.0);
+        const float3 along = float3(cos(c.y) * cos(c.x), sin(c.y) * cos(c.x), sin(c.x));
+        const float3 normal = cross(along, side);
+        const float turn = seed * 91.0;
+        const float2 r = float2(cos(turn) * input.corner.x - sin(turn) * input.corner.y,
+                                sin(turn) * input.corner.x + cos(turn) * input.corner.y);
+        place = centre + (along * r.x + side * r.y) * radius;
+        // The fires on it: full on its lit side, some of it through to the other.
+        float lit = 0.0;
         const uint blazes = min((uint)data[0].w, kMaxBlazes);
         for (uint k = 0; k < blazes; ++k) {
             const float4 blaze = data[4 + k * 2];
             const float3 d = blaze.xyz - centre;
-            glow += data[5 + k * 2].x * blaze.w * blaze.w / (dot(d, d) + blaze.w * blaze.w);
+            const float far = length(d);
+            const float n = dot(normal, d) / max(far, 1e-3);
+            const float through = n * dot(normal, to_eye) > 0.0 ? 1.0 : 0.6;
+            lit += data[5 + k * 2].x * blaze.w / (blaze.w + far) * (0.25 + 0.75 * abs(n)) * through;
         }
-        const float opaque = 0.8 * strength * sqrt(thin);
-        o.colour = float4((float3(0.13, 0.11, 0.10) + fire_colour() * (0.12 + 0.9 * saturate(glow))) * opaque, opaque);
-        o.kind = float2(1.0, 1.0);
+        const float grey = lerp(0.42, 0.95, frac(seed * 29.3));
+        const float3 light = float3(0.46, 0.39, 0.35) * (0.7 + 0.3 * abs(normal.z)) + float3(0.95, 0.56, 0.28) * min(lit, 0.9);
+        o.colour = float4(grey * light, 0.92 * strength * lerp(sqrt(thin), thin, 0.4));
+        o.uv = input.corner.xy;
+        // (Close by it is out of focus.)
+        const float soft = clamp(1.1 * pixel / radius, 0.05, 0.9) + 0.45 * saturate((48.0 - at.w) / 40.0);
+        // One in nine still glows along its edge.
+        const float glows = frac(seed * 53.7) > 0.89 ? 0.65 + 0.35 * sin(t * (3.0 + 5.0 * seed) + seed * 70.0) : 0.0;
+        o.shape = float4(1.0, seed, soft, glows * strength);
     } else {
-        const float halo = 4.5;
-        local *= radius * halo;
-        const float flicker = 0.68 + 0.32 * sin(t * (7.0 + 9.0 * seed) + seed * 90.0);
-        // From yellow hot to a dull red.
-        const float heat = saturate(frac(seed * 3.3) * 0.75 + 0.25 * flicker);
-        const float3 hot = lerp(float3(1.0, 0.20, 0.04), float3(1.0, 0.62, 0.20), heat);
-        o.colour = float4(hot * (1.7 * strength * flicker * thin), 0.0);
-        o.kind = float2(0.0, 1.0 / halo);
+        // A point that streaks as it flies, across the line of sight.
+        const float3 flight = c.xyz - to_eye * dot(c.xyz, to_eye);
+        const float speed = max(length(flight), 1e-3);
+        const float3 x = flight / speed, y = cross(to_eye, x);
+        const float radius = max(a.w, pixel * 0.7);
+        const float thin = max((a.w / radius) * (a.w / radius), 0.10);
+        const float half_streak = 0.5 * speed * kShutter;
+        const float halo = radius * 4.0;
+        const float2 local = input.corner.xy * float2(half_streak + halo, halo);
+        place = centre + x * local.x + y * local.y;
+        // Yellow hot as it flies up, then orange, a dull red, out.
+        const float flicker = 0.78 + 0.22 * sin(t * (9.0 + 13.0 * seed) + seed * 90.0);
+        const float heat = saturate(b.w * flicker);
+        const float3 hot = lerp(lerp(float3(0.75, 0.10, 0.02), float3(1.0, 0.42, 0.08), saturate(heat * 2.0)),
+                                float3(1.0, 0.80, 0.42), saturate(heat * 2.0 - 1.0));
+        // (Its light is spread along its streak.)
+        const float spread = radius / (radius + half_streak * 0.45);
+        o.colour = float4(hot * ((0.5 + 1.9 * heat) * strength * thin * spread), 0.0);
+        o.uv = local;
+        o.shape = float4(0.0, half_streak, radius, halo);
     }
-    o.position = mul(pc.view_projection, float4(centre + x * local.x + y * local.y, 1.0));
-    o.uv = input.corner.xy;
+    o.position = mul(pc.view_projection, float4(place, 1.0));
     return o;
 }
 
 float4 ps_spark(SparkOutput input) : SV_Target {
-    const float r = length(input.uv);
-    if (input.kind.x > 0.5) {
-        // Not round: a corner bitten off.
-        const float edge = max(r, abs(input.uv.x * 0.8 + input.uv.y * 0.7) * 1.15);
-        return input.colour * (1.0 - smoothstep(0.7, 1.0, edge));
+    if (input.shape.x > 0.5) {
+        // Burnt paper: a torn edge, charred patches, a rim that may still glow.
+        const float seed = input.shape.y, soft = input.shape.z;
+        const float3 own = float3(0.0, 0.0, seed * 211.0);
+        const float2 uv = input.uv * float2(1.0, 1.0 + 0.8 * frac(seed * 7.1)); // Some are longer than wide.
+        const float torn = noise(float3(input.uv * 2.1, 0.0) + own) * 0.7 + noise(float3(input.uv * 5.3, 7.0) + own) * 0.3;
+        const float edge = 0.34 + 0.62 * torn;
+        const float r = length(uv);
+        const float there = 1.0 - smoothstep(edge - soft, edge + soft * 0.3, r);
+        const float patch = lerp(0.5, 1.2, noise(float3(input.uv * 3.4, 19.0) + own));
+        const float a = input.colour.a * there;
+        const float rim = smoothstep(edge - 0.34, edge - 0.04, r) * there * smoothstep(0.35, 0.65, noise(float3(input.uv * 2.6, now() * 0.9) + own));
+        return float4(input.colour.rgb * patch * a + float3(1.0, 0.36, 0.06) * (1.5 * rim * input.shape.w), a);
     }
-    const float core = 1.0 - smoothstep(0.55 * input.kind.y, 1.3 * input.kind.y, r);
-    const float halo = saturate(1.0 - r);
-    return input.colour * (core + 0.10 * halo * halo * halo);
+    const float2 off = float2(max(abs(input.uv.x) - input.shape.y, 0.0), input.uv.y);
+    const float r = length(off);
+    // Brightest and widest at its head, drawn out to nothing behind.
+    const float head = saturate(0.5 + 0.5 * input.uv.x / (input.shape.y + input.shape.z));
+    const float wide = input.shape.z * lerp(0.45, 1.0, sqrt(head));
+    const float core = (1.0 - smoothstep(0.25 * wide, 1.3 * wide, r)) * lerp(0.15, 1.45, head * head);
+    const float halo = saturate(1.0 - r / input.shape.w);
+    return input.colour * (core + 0.09 * halo * halo * halo);
 }
