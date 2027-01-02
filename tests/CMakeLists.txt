@@ -196,6 +196,8 @@ endif()
 target_include_directories(openbl_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/render/include)
 # Header-only render pieces (dynamic_light.hpp) without linking the renderer.
 target_include_directories(openbl_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/render/include)
+# The same for the interface (ui/menu_fade.hpp).
+target_include_directories(openbl_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/ui/include)
 # Include real std headers instead of doctest's forward declarations, which newer MSVC rejects.
 target_compile_definitions(openbl_tests PRIVATE DOCTEST_CONFIG_USE_STD_HEADERS
     OPENBL_EXAMPLES_DIR="${PROJECT_SOURCE_DIR}/docs/examples")

@@ -166,6 +166,10 @@ In first person the view rises and falls as the player moves (`CViewRender::Calc
 
 `CalcView` (`0x10191200`) adds it to the view's height alone (`0x101912da`). The eyes the shots leave from stay put, and so does the gun in the hand: `CalcViewModelView` (`0x10190ba0`) is passed the bob but places the view model at the unbobbed eyes. So on screen the gun bobs against the view.
 
+*OpenBL's:* the speed the bob goes by is eased, with a time constant of 0.07 s. The original's bob is 0 from the frame the player jumps or comes to a stop against something, and back at the landing, so the view moved by up to 1.7 units in one frame (measured), and the gun hopped on the screen. In a walk about `la_hub_1` the largest step of the bob in a frame fell from 1.1 units to 0.15. At an even walk the bob is the original's.
+
+The gun is placed at the eyes after the player has moved. Until 2027-01-02 OpenBL placed it before, where the eyes had been, so it was a frame's walk behind the camera: it trembled as the frames' lengths changed, and was left 8 units behind for a frame at every kerb. In the same walk its change against the eyes from one frame to the next fell from 0.15 to 0.03 units (the 90th percentile); what is left is the drift below.
+
 The view model also drifts while idle (`CViewRender::CalcViewModelAngle`, `0x1018fcb0`). This is HL's idle sway (`V_AddIdle`) on the gun's angles, but VTMB puts it on the view model's origin instead, along the world's axes, at the game's time t:
 
 - x: −sin(t × `v_ipitch_cycle` 1) × `v_ipitch_level` 0.3 × 0.5 × 4
@@ -174,7 +178,7 @@ The view model also drifts while idle (`CViewRender::CalcViewModelAngle`, `0x101
 
 That is up to 0.6, 1.2 and 0.4 units.
 
-Code: `game::ViewBob`, `game::view_model_idle`; the program bobs the first-person camera and drifts the gun's view model. Tests: "The bob: the eyes rise and fall with the speed across the ground, and the gun drifts" in `tests/test_player_view.cpp`.
+Code: `game::ViewBob`, `game::view_model_idle`; the program bobs the first-person camera and drifts the gun's view model. Test: "The bob: the eyes rise and fall with the speed across the ground, and the gun drifts" in `tests/test_player_view.cpp`.
 
 ## Frame times
 

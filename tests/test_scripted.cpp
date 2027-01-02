@@ -1693,3 +1693,48 @@ TEST_CASE("Scripted sequences integration: shot at, Barabus is not drawn off his
     combat.provoke(world, barabus, guard);
     CHECK(combat.fighting(barabus));
 }
+
+TEST_CASE("Choreographed scenes integration: struck on his way to the door, the tutorial's Jack speaks and walks on; a scene with a part for the body takes it") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const auto play = [&](const char* map, const char* name, std::size_t actor) {
+        game::Session session(fs, {"Gangrel", false, [](std::string_view) {}, {}});
+        session.start(map);
+        sim::World& world = session.world();
+        const sim::EntityId id = world.find_by_name(name).front();
+        const auto& scene = dynamic_cast<const sim::SceneEntity&>(*world.entity(id));
+        REQUIRE(scene.scene());
+        game::NpcActions actions(fs);
+        game::ChoreoScenes choreo;
+        bool walking = true;
+        const auto run = [&](double seconds) {
+            for (const double end = world.time() + seconds; world.time() < end - 1e-6;) {
+                session.advance(0.05);
+                const float t = static_cast<float>(world.time());
+                choreo.update(world, actions, t, [&](sim::EntityId) { return walking; });
+                actions.update(world, t);
+            }
+        };
+        run(0.2);
+        world.queue_input(name, "Start", "", 0, sim::kNoEntity, sim::kNoEntity);
+        run(0.3);
+        REQUIRE(scene.playing());
+        const sim::EntityId who = scene.actors().at(actor);
+        REQUIRE(who != sim::kNoEntity);
+        CHECK(choreo.held(who));
+        const bool on = choreo.walks_on(who);
+        // There already, or stopped for a moment: still at his own doings.
+        walking = false;
+        run(0.2);
+        CHECK(choreo.walks_on(who) == on);
+        run(8.0);
+        CHECK_FALSE(scene.playing());
+        CHECK_FALSE(choreo.walks_on(who));
+        return on;
+    };
+    CHECK(play("sp_tutorial_1", "logic_jack_hit_1001", 0));
+    CHECK_FALSE(play("hw_luckystar_1", "killer_escapes", 0));
+}

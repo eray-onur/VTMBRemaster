@@ -21,7 +21,8 @@ std::string name_of(const sim::Entity& e) {
 
 } // namespace
 
-void ChoreoScenes::update(sim::World& world, NpcActions& actions, float time) {
+void ChoreoScenes::update(sim::World& world, NpcActions& actions, float time,
+                          const std::function<bool(sim::EntityId)>& walks) {
     for (; counted_ < world.entity_count(); ++counted_) {
         if (dynamic_cast<sim::SceneEntity*>(world.entity(static_cast<sim::EntityId>(counted_)))) {
             scenes_.push_back(static_cast<sim::EntityId>(counted_));
@@ -75,6 +76,7 @@ void ChoreoScenes::update(sim::World& world, NpcActions& actions, float time) {
         playing_.erase(it);
     }
     std::set<sim::EntityId> held;
+    std::set<sim::EntityId> posed; // Those a scene has the body of.
     for (const sim::EntityId id : scenes_) {
         const sim::SceneEntity* scene = playing_scene(id);
         if (!scene) {
@@ -148,6 +150,13 @@ void ChoreoScenes::update(sim::World& world, NpcActions& actions, float time) {
             }
         }
         Playing& p = it->second;
+        for (std::size_t a = 0; a < vcd.actors.size() && a < p.actors.size(); ++a) {
+            if (scene->places_actors() || std::ranges::any_of(vcd.actors[a].channels, [](const formats::VcdChannel& c) {
+                    return std::ranges::any_of(c.events, [](const formats::VcdEvent& e) { return e.type == "sequence"; });
+                })) {
+                posed.insert(p.actors[a]);
+            }
+        }
         if (scene->paused() || scene->hidden()) {
             for (const sim::EntityId a : p.actors) {
                 if (dynamic_cast<const sim::Npc*>(world.entity(a))) {
@@ -192,11 +201,20 @@ void ChoreoScenes::update(sim::World& world, NpcActions& actions, float time) {
         p.last = now;
     }
     // Those no scene holds now: back to their idle.
+    // (One that walked on through it walks on.)
     for (const sim::EntityId a : held_) {
-        if (!held.count(a)) {
+        if (!held.count(a) && !walks_on_.count(a)) {
             actions.stop(world, a);
         }
     }
+    // At its own doings as its scene began, or still, and its body its own.
+    std::set<sim::EntityId> walks_on;
+    for (const sim::EntityId a : held) {
+        if (!posed.count(a) && (walks_on_.count(a) || (walks && walks(a)))) {
+            walks_on.insert(a);
+        }
+    }
+    walks_on_ = std::move(walks_on);
     held_ = std::move(held);
 }
 

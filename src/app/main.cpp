@@ -164,6 +164,7 @@
 #include "openbl/ui/info_window.hpp"
 #include "openbl/ui/mod_elements.hpp"
 #include "openbl/ui/main_menu.hpp"
+#include "openbl/ui/menu_fade.hpp"
 #include "openbl/ui/load_dialog.hpp"
 #include "openbl/ui/mods_dialog.hpp"
 #include "openbl/game/view_model_cycle.hpp"
@@ -2580,6 +2581,19 @@ public:
         camera.position = {eye[0], eye[1], eye[2]};
     }
 
+    // The first-person gun at the eyes, facing the view.
+    void place_gun(const sim::Player& player, const app::Camera& camera) {
+        view_model_->eye = player.eye();
+        // Its idle drift along the world's axes (docs/CAMERA.md#the-bob).
+        const formats::Vec3 idle = game::view_model_idle(settings_.time);
+        for (std::size_t i = 0; i < 3; ++i) {
+            view_model_->eye[i] += idle[i];
+        }
+        // Turned with the punch, as the view (CalcViewModelView takes the
+        // punched angles, client.dll 0x1019145d).
+        view_model_->yaw = camera.yaw + camera.punch_yaw;
+        view_model_->pitch = -(camera.pitch + camera.punch_pitch);
+    }
     void walk(const platform::Input& given, app::Camera& camera, float dt) override {
         using platform::Key;
         // During a stealth kill no key or button does anything
@@ -3036,16 +3050,7 @@ public:
             render::ViewModel vm;
             vm.model = script_view_model(2, gun_view_model_);
             vm.alpha = obfuscate_look_.alpha();
-            vm.eye = player.eye();
-            // Its idle drift along the world's axes (docs/CAMERA.md#the-bob).
-            const formats::Vec3 idle = game::view_model_idle(settings_.time);
-            for (int i = 0; i < 3; ++i) {
-                vm.eye[i] += idle[i];
-            }
-            // Turned with the punch, as the view (CalcViewModelView takes the
-            // punched angles, client.dll 0x1019145d).
-            vm.yaw = camera.yaw + camera.punch_yaw;
-            vm.pitch = -(camera.pitch + camera.punch_pitch);
+            vm.eye = player.eye(); // (Anew once the player has moved, place_gun.)
             vm.activity = vm_activity_;
             vm.restart = vm_restart_;
             vm.started = vm_started_;
@@ -3059,6 +3064,7 @@ public:
             vm.lateral_scale = std::tan(glm::radians(camera.fov) * 0.5f) * (4.0f / 3.0f) / std::tan(glm::radians(27.0f));
             vm.rate = c ? sim::celerity_rate(*c) : 1.0f;
             view_model_ = vm;
+            place_gun(player, camera);
         } else {
             view_model_.reset();
         }
@@ -3556,6 +3562,12 @@ public:
             const formats::Vec3& v = player.velocity();
             camera.position.z +=
                 view_bob_.update(dt, std::hypot(v[0], v[1]), !camera_mode_.third_person(), player.on_ground());
+        }
+        // The gun in the hand with the eyes, as the player has moved. (Until
+        // 2027-01-02 it stayed where they were before: a frame's walk behind
+        // the camera, which trembled as the frames' lengths changed.)
+        if (view_model_ && !view_model_at_view_) {
+            place_gun(player, camera);
         }
         // The view: at the eyes, or the third-person camera behind them.
         // togglecamera (Z; client.dll 0x100ff800) flips it: with a gun
@@ -16806,7 +16818,9 @@ private:
         lap("npcs: scripted");
         // The choreographed scenes' actors (docs/scripting/choreographed_scenes.md):
         // their sequences, and the gestures layered over them.
-        choreo_.update(*simulation_, npc_actions_, time);
+        choreo_.update(*simulation_, npc_actions_, time, [this](sim::EntityId id) {
+            return places_.stage(id) != game::NpcPlaces::Stage::None || patrols_.driving(id) || followers_.driving(id);
+        });
         for (const game::ChoreoScenes::GestureStart& g : choreo_.take_gestures()) {
             if (characters_) {
                 characters_->play_gesture(static_cast<std::int32_t>(g.actor), g.name, time - g.into, g.duration);
@@ -17217,7 +17231,9 @@ private:
                          npc_actions_.knocked(id) || comfort_.comforting(id);
             f.patrolling = patrols_.driving(id);
             f.following = followers_.driving(id);
-            f.scripted = scripted_.possessed(id) || choreo_.held(id); // (A scene's actor too.)
+            // (A scene's actor too, unless it speaks as it walks: the
+            // tutorial's Jack, struck on his way to the door.)
+            f.scripted = scripted_.possessed(id) || (choreo_.held(id) && !choreo_.walks_on(id));
         }
         return game::npc_owner(f);
     }
@@ -19391,6 +19407,21 @@ int run(const Options& given, Display& kept, Run& state) {
         std::unique_ptr<ui::MainMenu> main_menu;
         bool menu_open = false;
         float menu_clock = 0.0f;
+        // The menu comes out of the dark as it opens, and goes back into it
+        // before what was picked is done (docs/UI.md#the-menus-fades). Plain
+        // capture runs have it at once.
+        ui::MenuFade menu_fade;
+        bool menu_was_open = false;
+        std::function<void()> menu_pick; // What was picked, done in the dark.
+        const bool menu_fades = !(options.screenshot || options.shots) || options.as_played;
+        auto leave_menu = [&](float seconds, std::function<void()> then) {
+            if (!menu_fades) {
+                then();
+                return;
+            }
+            menu_pick = std::move(then);
+            menu_fade.leave(seconds);
+        };
         audio::Mixer::Sound music = 0;
         std::optional<std::filesystem::path> last_save;
         // The load menu over the main menu, and where the saves are.
@@ -21514,7 +21545,11 @@ int run(const Options& given, Display& kept, Run& state) {
                 } else if (!menu_open && scene && scene->close_item_menu()) {
                     // The weapon menu: closed, and nothing more.
                 } else if (session && !session->dialogue()) {
-                    menu_open = !menu_open;
+                    if (!menu_open) {
+                        menu_open = true;
+                    } else if (!menu_pick) {
+                        leave_menu(ui::MenuFade::kOverGame, [&]() { menu_open = false; }); // As Continue.
+                    }
                 }
             }
             // Death: the sign, once; a left click after its MinShowTime
@@ -21615,6 +21650,12 @@ int run(const Options& given, Display& kept, Run& state) {
             // The main menu: the mouse lights a button (a sound as it comes
             // over one) and clicks it.
             bool quit = false;
+            if (!menu_open) {
+                menu_pick = {};
+            } else if (!menu_was_open && menu_fades) {
+                menu_fade.open(session ? ui::MenuFade::kOverGame : ui::MenuFade::kSeconds);
+            }
+            menu_was_open = menu_open;
             if (main_menu && menu_open) {
                 if (!menu_scene) {
                     render_thread.join();
@@ -21638,7 +21679,10 @@ int run(const Options& given, Display& kept, Run& state) {
                 if (++menu_frames == 3) {
                     typed += options.menu_text;
                 }
-                if (!clicked && menu_frames > 3 && menu_click < options.menu_clicks.size()) {
+                if (menu_pick) {
+                    clicked = false; // One is picked already.
+                }
+                if (!clicked && !menu_pick && menu_frames > 3 && menu_click < options.menu_clicks.size()) {
                     mx = options.menu_clicks[menu_click].x * static_cast<float>(device->frame_width()) / 1280.0f;
                     my = options.menu_clicks[menu_click].y * static_cast<float>(device->frame_height()) / 720.0f;
                     clicked = true;
@@ -21916,7 +21960,7 @@ int run(const Options& given, Display& kept, Run& state) {
                     }
                 }
                 const auto before = main_menu->hovered();
-                const auto over = load_open || options_open || mods_open || asking ? std::nullopt
+                const auto over = load_open || options_open || mods_open || asking || menu_pick ? std::nullopt
                                   : options.point ? main_menu->point(options.point->x, options.point->y)
                                                   : main_menu->point(mx, my);
                 if (over && over != before) {
@@ -21927,42 +21971,47 @@ int run(const Options& given, Display& kept, Run& state) {
                     using B = ui::MainMenu::Button;
                     switch (*over) {
                     case B::Continue:
-                        menu_open = false;
+                        leave_menu(ui::MenuFade::kOverGame, [&]() { menu_open = false; });
                         break;
                     case B::NewGame:
                         if (session) {
                             ask("GameUI_ConfirmProgress", "Are you sure?\nAll progress since last save will be lost!",
-                                [&]() { start_creation(); });
+                                [&]() { leave_menu(ui::MenuFade::kSeconds, start_creation); });
                         } else {
-                            start_creation();
+                            leave_menu(ui::MenuFade::kSeconds, start_creation);
                         }
                         break;
                     case B::Reload:
                         ask("GameUI_ConfirmReload", "Are you sure?", [&]() {
-                            // "Reloads the last saved file": the newest
-                            // save, whichever was loaded last.
-                            if (const auto saves = game::list_saves(user_saves, map_titles); !saves.empty()) {
-                                load_game(saves.front().path);
-                            } else if (last_save) {
-                                load_game(*last_save);
-                            } else if (session) {
-                                start_map(std::string(session->map()));
-                                scene->set_walking(true, camera);
-                            }
-                            menu_open = false;
+                            leave_menu(ui::MenuFade::kSeconds, [&]() {
+                                // "Reloads the last saved file": the newest
+                                // save, whichever was loaded last.
+                                if (const auto saves = game::list_saves(user_saves, map_titles); !saves.empty()) {
+                                    load_game(saves.front().path);
+                                } else if (last_save) {
+                                    load_game(*last_save);
+                                } else if (session) {
+                                    start_map(std::string(session->map()));
+                                    scene->set_walking(true, camera);
+                                }
+                                menu_open = false;
+                            });
                         });
                         break;
                     case B::MainMenu:
                         // The game ends; the menu stays, as before one.
                         ask("GameUI_ConfirmProgress", "Are you sure?\nAll progress since last save will be lost!", [&]() {
-                            end_game();
-                            scene = std::make_unique<EmptyScene>();
-                            last_save.reset();
-                            window.set_title("VTMBRemastered - " + info.adapter);
+                            leave_menu(ui::MenuFade::kSeconds, [&]() {
+                                end_game();
+                                scene = std::make_unique<EmptyScene>();
+                                last_save.reset();
+                                window.set_title("VTMBRemastered - " + info.adapter);
+                            });
                         });
                         break;
                     case B::Quit:
-                        ask("GameUI_ConfirmQuit", "Are you sure you want to quit?", [&]() { quit_requested = true; });
+                        ask("GameUI_ConfirmQuit", "Are you sure you want to quit?",
+                            [&]() { leave_menu(ui::MenuFade::kSeconds, [&]() { quit_requested = true; }); });
                         break;
                     case B::SaveGame:
                         load_dialog->open(game::list_saves(user_saves, map_titles), ui::LoadDialog::Mode::Save);
@@ -21987,6 +22036,13 @@ int run(const Options& given, Display& kept, Run& state) {
                         break;
                     }
                 }
+            }
+            // Dark: what was picked is done, and the menu, still up after it
+            // (Main Menu), comes back.
+            if (menu_open && menu_fade.update(std::min(dt, 0.1f)) && menu_pick) {
+                const auto then = std::exchange(menu_pick, {});
+                then();
+                menu_was_open = false;
             }
             if (quit || quit_requested) {
                 break;
@@ -22087,6 +22143,9 @@ int run(const Options& given, Display& kept, Run& state) {
             } else if ((!menu_open || session) && music) {
                 mixer.stop(music);
                 music = 0;
+            }
+            if (music) {
+                mixer.set_gains(music, menu_fade.level(), menu_fade.level());
             }
             // Signs (docs/scripting/signs.md): the window opens and closes
             // as the world asks (SignUI's message), pausing the game if the
@@ -23852,6 +23911,10 @@ int run(const Options& given, Display& kept, Run& state) {
                 menu_scene->draw(*cmd, aspect, menu_time);
                 ui_renderer->begin(device->frame_width(), device->frame_height(), menu_time);
                 main_menu->draw(!load_open && !options_open && !mods_open && !(confirm_dialog && confirm_dialog->is_open()));
+                if (menu_fade.level() < 1.0f) {
+                    ui_renderer->fill({0, 0, ui_renderer->width(), ui_renderer->height()},
+                                      render::UiColor{0, 0, 0, 1.0f - menu_fade.level()});
+                }
                 if (options_open) {
                     options_dialog->draw();
                 }

@@ -364,18 +364,19 @@ float ViewBob::update(float seconds, float ground_speed, bool first_person, bool
     constexpr double kPi = 3.14159265358979323846;
     constexpr double kBob = 0.01, kCycle = 0.8, kUp = 0.5; // cl_bob, cl_bobcycle, cl_bobup
     if (!first_person) {
+        speed_ = bob_ = 0.0f;
         return 0.0f;
     }
     if (seconds <= 0.0f) {
         return bob_;
     }
-    if (!on_ground) {
-        return 0.0f;
+    speed_ += ((on_ground ? ground_speed : 0.0f) - speed_) * (1.0f - std::exp(-seconds / kEase));
+    if (on_ground) {
+        time_ += seconds;
     }
-    time_ += seconds;
     double cycle = (time_ - static_cast<int>(time_ / kCycle) * kCycle) / kCycle;
     cycle = cycle < kUp ? kPi * cycle / kUp : kPi + kPi * (cycle - kUp) / (1.0 - kUp);
-    const double bob = ground_speed * kBob;
+    const double bob = speed_ * kBob;
     bob_ = static_cast<float>(std::clamp(bob * 0.3 + bob * 0.7 * std::sin(cycle), -7.0, 4.0));
     return bob_;
 }

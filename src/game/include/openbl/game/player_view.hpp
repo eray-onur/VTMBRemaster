@@ -192,14 +192,19 @@ float camera_approach(float current, float target, float tolerance, float speed,
 // sine of a phase that covers its first pi there and its second over the
 // rest; the bob is the speed across the ground times cl_bob, times
 // 0.3 + 0.7 sin(phase), kept within -7 to 4. None in third person or off
-// the ground; a frame with no time keeps the last.
+// the ground; a frame with no time keeps the last. *OpenBL's:* the speed it
+// goes by is eased (kEase, seconds), so that a stop against a wall, a jump
+// or a landing does not move the view, and with it the gun on the screen,
+// by up to 2 units from one frame to the next.
 class ViewBob {
 public:
+    static constexpr float kEase = 0.07f;
+
     float update(float seconds, float ground_speed, bool first_person, bool on_ground);
 
 private:
     double time_ = 0.0;
-    float bob_ = 0.0f;
+    float bob_ = 0.0f, speed_ = 0.0f;
 };
 
 // The view model's idle drift (CViewRender::CalcViewModelAngle, client.dll

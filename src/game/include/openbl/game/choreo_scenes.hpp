@@ -15,6 +15,7 @@ class SceneEntity;
 }
 
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <set>
 #include <string>
@@ -27,10 +28,18 @@ class ChoreoScenes {
 public:
     // To `time` (the game's clock, NpcActions'): new scenes, their events
     // due, and the scenes over.
-    void update(sim::World& world, NpcActions& actions, float time);
+    // `walks`: whether an NPC is at its own doings (at an interesting place
+    // or on its way there, on a patrol, after its boss).
+    void update(sim::World& world, NpcActions& actions, float time,
+                const std::function<bool(sim::EntityId)>& walks = {});
 
     // An actor of a playing scene: nothing else moves it.
     bool held(sim::EntityId npc) const { return held_.count(npc) != 0; }
+    // But one that was at its own doings, in a scene that gives its body
+    // nothing to do (a line, a face, gestures) and does not stand it on its
+    // own spot, goes on with them: the original switches an actor's AI off for
+    // position_start 1 alone (vampire.dll 0x10081ed0).
+    bool walks_on(sim::EntityId npc) const { return walks_on_.count(npc) != 0; }
 
     // A gesture an actor begins (AddGestureSequence, 0x10099140): layered
     // over its body, one cycle stretched over the event, `into` seconds
@@ -98,7 +107,7 @@ private:
     std::vector<sim::EntityId> scenes_;
     std::size_t counted_ = 0;
     std::map<sim::EntityId, Playing> playing_; // By scene.
-    std::set<sim::EntityId> held_, faced_;
+    std::set<sim::EntityId> held_, walks_on_, faced_;
     std::vector<GestureStart> gestures_;
     std::vector<SceneFace> faces_;
     std::vector<sim::EntityId> ended_;

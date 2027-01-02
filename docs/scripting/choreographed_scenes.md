@@ -35,6 +35,8 @@ Each of the scene's actors is found by its name (`FindNamedEntity`, `0x10083cd0`
 
 While its scene plays, an NPC actor is the scene's. Nothing else moves it: no patrols, places, reactions or greetings.
 
+**But one that only speaks goes on with what it was at.** The original switches the AI off only for `position_start` 1, so an NPC on its way somewhere walks on while it talks. OpenBL lets an actor go on with its interesting place, its patrol or its boss if the scene does not stand it on its own spot and has no `sequence` for it. Until 2027-01-02 it stopped every actor: the tutorial's Jack, struck on his way to his place by the door (`ip_0b2`), speaks a quip (`logic_jack_hit_1001` and its like, speech only), and was taken off his walk. He then chose a place he cannot reach (`ip_by_window`) and stood about, and each further blow began it again. Code: `ChoreoScenes::walks_on`. Test: "struck on his way to the door, the tutorial's Jack speaks and walks on" in `tests/test_scripted.cpp`.
+
 - **`position_start` 1** (`0x10081ed0`) stands each actor on the scene entity, facing as it faces, with its AI off. Other values leave them where they are.
 - **`position_end`** (`0x100821f0`):
   - 0 leaves them where they are;

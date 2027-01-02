@@ -442,6 +442,19 @@ Both effects' own sprites are drawn at 1/255 of the strength their files give (a
 
 When the player dies, the death sign comes first ([signs](#signs)); clicking it away ends the game, leaving the menu as before one (captured). Escape while dead, before that, opens the menu's Dead form, which Escape does not close; that `CVMainMenu`'s Dead buttons belong there is inferred, not seen. New Game starts a new game as the original does ([character creation](#character-creation)); Reload loads the newest save ("Reloads the last saved file"), or starts the map again when there is none (until 2027-01-02, the save last loaded); Main Menu ends the game. Save Game opens the [save menu](#save-game). In a game, New Game, Reload, Main Menu and loading a save ask first, and Quit always does ([confirmations](#confirmations)). Not yet: `mm_cursor_loop.wav` and `mm_cursor_left.wav`, which list a game that cannot be saved or a dead player uses.
 
+### The menu's fades
+
+The menu comes out of the dark as it opens and goes back into it before what was picked is done. `CVMainMenu` keeps a level from 0 to 255 (`+0x2d8`) and where it is going (`+0x2dc`), and moves it by 127.5 a second, so 2 s from end to end. The level scales the skybox's colour (`0x10066cc0`), the title and the buttons, and the music's volume (`0x10065a00`).
+
+- **Opening** sets the level to 1 and the goal to 255 (`0x10066351`).
+- **New Game, Reload, Main Menu, Quit and Continue** (Escape too, which is Continue) set the goal to 0 and wait (`+0x2e8`) until the level is there (`0x10067610`, `0x10065bc3`, `0x10067750`). Nothing else can be picked meanwhile. Those that ask first fade after the Yes.
+- **Load Game, Save Game and Options** open over the menu at once.
+- The loading screen and the wizard are there at once in the dark. In footage of the original New Game is clicked at 0.7 s, the screen is black at 2.65 s and the loading screen shows at 2.7 s.
+
+OpenBL did none of this until 2027-01-02. *OpenBL's:* opened over a game, and back to it by Continue or Escape, the menu takes half a second and not 2 s, so that Escape stays quick. Capture runs have no fades, unless `--as-played` is given.
+
+Code: `ui::MenuFade` (`openbl/ui/menu_fade.hpp`), `leave_menu` in the program. Test: "The menu's fades" in `tests/test_signs.cpp`.
+
 ## Signs
 
 `client.dll`'s `SignUI` shows `vdata/signs/*.txt`. The death sign shows them, and so do the signs the player reads: the tutorial's pop-ups, notes, newspapers and maps (`game_sign`, `prop_sign`: [scripting/signs.md](scripting/signs.md)). Code: `openbl/ui/sign.hpp`. The file's parts, as the client reads them (`0x10061520`):

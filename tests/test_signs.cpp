@@ -4,6 +4,7 @@
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/triggers.hpp"
 #include "openbl/sim/world.hpp"
+#include "openbl/ui/menu_fade.hpp"
 #include "openbl/vfs/game_filesystem.hpp"
 #include "test_support.hpp"
 
@@ -389,4 +390,31 @@ TEST_CASE("Red Dragon integration: the elevator door's !player,Holster asks the 
     w.advance(0.5);
     CHECK(player.take_holster_request());
     CHECK_FALSE(player.take_holster_request());
+}
+
+TEST_CASE("The menu's fades: two seconds out of the dark, two back into it, and what was picked is done once, in the dark") {
+    ui::MenuFade fade;
+    CHECK(fade.level() == 1.0f); // Until it opens: there at once.
+    CHECK_FALSE(fade.update(0.1f));
+    fade.open(ui::MenuFade::kSeconds);
+    CHECK(fade.level() == 0.0f);
+    CHECK_FALSE(fade.update(0.0f)); // Dark, but coming.
+    CHECK_FALSE(fade.update(1.0f));
+    CHECK(fade.level() == doctest::Approx(0.5f));
+    CHECK_FALSE(fade.update(1.5f));
+    CHECK(fade.level() == 1.0f);
+    fade.leave(ui::MenuFade::kSeconds);
+    CHECK_FALSE(fade.update(1.9f));
+    CHECK(fade.update(0.2f));
+    CHECK(fade.level() == 0.0f);
+    CHECK_FALSE(fade.update(0.1f)); // Once.
+    // Picked as it comes up: back from where it is.
+    fade.open(ui::MenuFade::kSeconds);
+    CHECK_FALSE(fade.update(0.5f));
+    fade.leave(ui::MenuFade::kSeconds);
+    CHECK(fade.update(0.6f));
+    // Picked before it has come up at all: done at the next frame.
+    fade.open(ui::MenuFade::kSeconds);
+    fade.leave(ui::MenuFade::kSeconds);
+    CHECK(fade.update(0.01f));
 }

@@ -892,9 +892,14 @@ TEST_CASE("A shot's layer: ACT_RANGE_ATTACK1_LAYER through the gun's table, its 
 
 TEST_CASE("The bob: the eyes rise and fall with the speed across the ground, and the gun drifts") {
     // At 200 units a second the bob is 2 at most: 2 * (0.3 + 0.7 sin).
+    // It comes up over the first steps (eased), then goes round every 0.8 s.
     game::ViewBob bob;
+    CHECK(std::abs(bob.update(0.01f, 200.0f, true, true)) < 0.2f);
+    for (int i = 1; i < 80; ++i) {
+        bob.update(0.01f, 200.0f, true, true);
+    }
     float lowest = 100.0f, highest = -100.0f;
-    for (int i = 0; i < 80; ++i) { // 0.8 s, one cycle
+    for (int i = 0; i < 80; ++i) { // One cycle.
         const float b = bob.update(0.01f, 200.0f, true, true);
         lowest = std::min(lowest, b);
         highest = std::max(highest, b);
@@ -906,8 +911,24 @@ TEST_CASE("The bob: the eyes rise and fall with the speed across the ground, and
     for (int i = 0; i < 80; ++i) {
         CHECK(fast.update(0.01f, 2000.0f, true, true) <= 4.0f);
     }
-    // None in the air or in third person; a frame with no time keeps it.
-    CHECK(bob.update(0.01f, 200.0f, true, false) == 0.0f);
+    // Off the ground, or stopped dead, it goes, by no jump of the view: from
+    // its highest (a quarter of a cycle on) under 0.4 units a hundredth of a
+    // second, and gone within half a second.
+    for (const bool stopped : {false, true}) {
+        game::ViewBob b;
+        float last = 0.0f;
+        for (int i = 0; i < 100; ++i) {
+            last = b.update(0.01f, 200.0f, true, true);
+        }
+        CHECK(last > 1.9f);
+        for (int i = 0; i < 50; ++i) {
+            const float now = b.update(0.01f, stopped ? 0.0f : 200.0f, true, stopped);
+            CHECK(std::abs(now - last) < 0.4f);
+            last = now;
+        }
+        CHECK(std::abs(last) < 0.01f);
+    }
+    // None in third person; a frame with no time keeps it.
     CHECK(bob.update(0.01f, 200.0f, false, true) == 0.0f);
     const float kept = bob.update(0.01f, 200.0f, true, true);
     CHECK(bob.update(0.0f, 200.0f, true, true) == kept);
