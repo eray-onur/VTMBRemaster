@@ -415,16 +415,7 @@ const CharacterRenderer::Instance* CharacterRenderer::instance_of(std::int32_t e
 }
 
 std::optional<std::size_t> CharacterRenderer::bone_index(const Instance& inst, std::string_view bone) {
-    const auto& bones = inst.model->mdl->bones;
-    for (std::size_t b = 0; b < bones.size(); ++b) {
-        if (bones[b].name.size() == bone.size() &&
-            std::equal(bone.begin(), bone.end(), bones[b].name.begin(), [](char x, char y) {
-                return std::tolower(static_cast<unsigned char>(x)) == std::tolower(static_cast<unsigned char>(y));
-            })) {
-            return b;
-        }
-    }
-    return std::nullopt;
+    return formats::mdl_bone_named(inst.model->mdl->bones, bone);
 }
 
 std::array<float, 3> CharacterRenderer::bone_at(const Instance& inst, std::size_t b) {

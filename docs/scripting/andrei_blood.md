@@ -39,6 +39,8 @@ His choice (`SelectSchedule`): not yet activated, `WAIT_FOR_ACTIVATION`; marked 
 
 The sounds are `character/boss/andrei/*.wav` on his voice channel at 75 dB. A new emitter of a kind removes the last (the vanishing's and the coming back's share one handle; the summon's has its own); they follow his origin, the summon's his right hand. The program starts them as the original does and moves them with him.
 
+**Under the Unofficial Patch** his model (`andrei.mdl`) has other names for the bones of his hands and fingers (`Bip01 RxHand` for `Bip01 R Hand`, `Fingex` for `Finger`), all others as in vanilla. The original gives an effect whose bone it cannot find the model's first bone (`0x100fafa0`), here his hips. OpenBL put the summon's rings at his feet (the owner's report, 2027-01-02). *OpenBL's:* a bone not found by its name is looked for with any letter where the name has a space, so they are in his hand there too (`formats::mdl_bone_named`; test in `tests/test_mdl.cpp`).
+
 ## The summon, the piles, the runners
 
 **The piles** (`npc_maker_fleshpile`, four in `hw_609_1`, one in each pipe mouth; others in `hw_jewelry_1` and `hw_warrens_3` and `_4`, where there is no Andrei, so they never make anything): makers without a body, a model, AI or damage. They have no think of their own: they make a runner only when Andrei's summon asks. A pile without a model removes itself.

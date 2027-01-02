@@ -607,6 +607,23 @@ TEST_CASE("MDL world and skinning transforms") {
     CHECK_THROWS_AS(mdl_world_transforms(bones, {}), FormatError);
 }
 
+TEST_CASE("MDL: a bone is found by its name, and where its spaces were changed") {
+    std::vector<MdlBone> bones(4);
+    bones[0].name = "Bip01";
+    bones[1].name = "Bip01 LxHand"; // The Unofficial Patch's Andrei.
+    bones[2].name = "Bip01 RxHand";
+    bones[3].name = "Bip01 Spine2";
+    CHECK(mdl_bone_named(bones, "Bip01 R Hand") == 2u);
+    CHECK(mdl_bone_named(bones, "bip01 l hand") == 1u);
+    CHECK(mdl_bone_named(bones, "BIP01 SPINE2") == 3u);
+    CHECK_FALSE(mdl_bone_named(bones, "Bip01 Footsteps"));
+    CHECK_FALSE(mdl_bone_named(bones, "Bip01 Spine1"));
+    // The name itself comes first.
+    bones.push_back(bones[0]);
+    bones[4].name = "Bip01 R Hand";
+    CHECK(mdl_bone_named(bones, "Bip01 R Hand") == 4u);
+}
+
 TEST_CASE("MDL integration: a flagged spine's animated rotation is the model's own") {
     auto game = test::game_dir();
     if (!game) {

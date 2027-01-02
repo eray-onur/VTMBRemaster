@@ -5,6 +5,7 @@
 #include "openbl/formats/path.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <limits>
 
@@ -1092,6 +1093,23 @@ std::vector<MdlMatrix> chain(const std::vector<MdlBone>& bones, const std::vecto
 }
 
 } // namespace
+
+std::optional<std::size_t> mdl_bone_named(const std::vector<MdlBone>& bones, std::string_view name) {
+    const auto find = [&](bool any_for_space) -> std::optional<std::size_t> {
+        for (std::size_t b = 0; b < bones.size(); ++b) {
+            if (bones[b].name.size() == name.size() &&
+                std::equal(name.begin(), name.end(), bones[b].name.begin(), [&](char x, char y) {
+                    return (any_for_space && x == ' ') || std::tolower(static_cast<unsigned char>(x)) ==
+                                                              std::tolower(static_cast<unsigned char>(y));
+                })) {
+                return b;
+            }
+        }
+        return std::nullopt;
+    };
+    const auto exact = find(false);
+    return exact ? exact : find(true);
+}
 
 std::vector<MdlMatrix> mdl_world_transforms(const std::vector<MdlBone>& bones, const std::vector<MdlBonePose>& pose) {
     return chain(bones, pose, true);

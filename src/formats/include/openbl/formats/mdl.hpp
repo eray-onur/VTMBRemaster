@@ -10,6 +10,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace openbl::formats {
@@ -437,6 +438,11 @@ struct MdlFile {
 
 // Throws FormatError.
 MdlFile parse_mdl(std::span<const std::byte> data);
+
+// The bone of that name, whatever its case. Failing that, *OpenBL's*, one
+// whose name has other letters where `name` has spaces: the Unofficial
+// Patch's Andrei has "Bip01 RxHand" for "Bip01 R Hand", and so his fingers.
+std::optional<std::size_t> mdl_bone_named(const std::vector<MdlBone>& bones, std::string_view name);
 
 // Model-space transform of every bone for an animated local pose (one entry
 // per bone), honouring bone_flags::RotationRelativeToRoot.
