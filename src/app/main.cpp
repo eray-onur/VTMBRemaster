@@ -10651,6 +10651,15 @@ private:
             }
         } else if (fx.fit == CharacterEffect::Fit::Bone && characters_) {
             at = characters_->hitbox_point(fx.entity, fx.bone);
+            // Its rings on the ground stay there (OpenBL's).
+            if (fx.entity == render::CharacterRenderer::kPlayerBody) {
+                if (simulation_->player()) {
+                    placement.feet_z = simulation_->player()->feet()[2];
+                }
+            } else if (const auto* npc =
+                           dynamic_cast<const sim::Npc*>(simulation_->entity(static_cast<sim::EntityId>(fx.entity)))) {
+                placement.feet_z = npc->position()[2];
+            }
         } else if (fx.fit == CharacterEffect::Fit::Held && characters_) {
             at = characters_->held_bone_position(fx.entity, fx.bone);
         } else if (fx.fit == CharacterEffect::Fit::Attachment || fx.fit == CharacterEffect::Fit::HeldAttachment) {

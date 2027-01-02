@@ -429,6 +429,45 @@ TEST_CASE("Particle collisions: splash and flat decal where a drop lands") {
     CHECK(splash.position[2] == doctest::Approx(0.0f).epsilon(0.01));
 }
 
+TEST_CASE("Particle rings on the ground: flat ones hung under a walking character's bone stay just over the floor") {
+    auto lib = library({
+        {"particles/nova.txt", "Particle { loop \"1\" spawn { particle \"ring\" burst \"1\" z \"-40\" } spawn { particle "
+                               "\"waist\" burst \"1\" z \"-5\" } spawn { particle \"dot\" burst \"1\" z \"-40\" } }"},
+        {"particles/ring.txt", R"(Particle { sprite "presencering" frames "60" flat "1" size "400" })"},
+        {"particles/waist.txt", R"(Particle { sprite "belt" frames "60" flat "1" size "30" })"},
+        {"particles/dot.txt", R"(Particle { sprite "dots" frames "60" size "3" })"},
+    });
+    ParticleSystem s(lib, "nova", {0, 0, 41}, 3);
+    openbl::particles::SystemPlacement on;
+    // The spine 38 to 42 units over feet that go up a step half way.
+    for (int i = 0; i < 40; ++i) {
+        const float feet = i < 20 ? 0.0f : 8.0f, spine = feet + 40.0f + 2.0f * std::sin(static_cast<float>(i));
+        on.feet_z = feet;
+        s.move_to({static_cast<float>(i) * 5.0f, 0, spine});
+        s.set_placement(on, nullptr);
+        s.advance(1.0f / 30.0f);
+        for (const auto& q : quads(s)) {
+            if (*q.sprite == "presencering") {
+                CHECK(q.position[2] == doctest::Approx(feet + 1.0f));
+            } else if (*q.sprite == "belt") {
+                CHECK(q.position[2] == doctest::Approx(spine - 5.0f).epsilon(0.001));
+            } else {
+                CHECK(q.position[2] == doctest::Approx(spine - 40.0f).epsilon(0.001));
+            }
+        }
+    }
+    CHECK(quads(s).size() == 3);
+    // With nobody's feet (a map's own effect) the ring goes with its root.
+    ParticleSystem alone(lib, "nova", {0, 0, 38}, 3);
+    alone.set_placement({}, nullptr);
+    alone.advance(1.0f / 30.0f);
+    for (const auto& q : quads(alone)) {
+        if (*q.sprite == "presencering") {
+            CHECK(q.position[2] == doctest::Approx(-2.0f));
+        }
+    }
+}
+
 TEST_CASE("Particle precipitation, volumes and ramp scale") {
     auto lib = library({
         {"particles/rain.txt", R"(Particle { loop "1" precipitation "1" spawn { particle "drop" rate "300" } })"},

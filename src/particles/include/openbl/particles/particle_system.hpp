@@ -223,6 +223,13 @@ struct SystemPlacement {
     // then, engine.dll 0x200ccd9c), so nothing follows the attachment after:
     // a torch swung leaves its flames behind.
     bool children_follow = true;
+    // OpenBL's: the height of the feet of the character the effect is on,
+    // set each frame. A flat child of the root that starts well below it and
+    // about there (Presence's rings, 40 units under the spine) is meant to
+    // lie on the ground: it is drawn just over the feet's height rather than
+    // with the bone, which rises and falls at every step and took it under
+    // the floor and out again (docs/PARTICLES.md#rings-on-the-ground).
+    std::optional<float> feet_z;
 };
 
 // One running effect (e.g. an env_particle).
@@ -291,6 +298,7 @@ private:
         std::vector<Emitter> emitters; // One per Definition::spawns entry.
         float floor_z = -std::numeric_limits<float>::infinity(); // Precipitation ends here.
         Vec3 flat_normal{}; // Collision decals lie flat on the surface.
+        std::optional<float> ground_z; // It lies on the ground at the feet (SystemPlacement::feet_z), here.
         bool alive = true;
     };
 
@@ -321,6 +329,7 @@ private:
     float time_ = 0;
     std::mt19937 rng_;
     SystemPlacement placement_;
+    std::optional<float> feet_last_; // SystemPlacement::feet_z at the last step.
     const ParticleWorld* world_ = nullptr;
     Vec3 viewer_{};
     bool stopped_ = false;

@@ -86,6 +86,12 @@ Particles are sorted back to front each frame and drawn in batches of up to 1,02
 
 **A missing image.** A particle whose `particles/<sprite>.tga` is not there is not drawn. The engine's sprite loader (`engine.dll` `0x200cc0f0`) finds no image and leaves the definition without a sprite (`0x200c8eb3`), and only particles with a sprite or a normal map go on the list to draw (`0x200cefa8`); a refracting one without a sprite gets a stand-in (`0x200cfb88`), and so it does here. Until 2026-12-25 OpenBL drew such particles as plain squares of their colour (a white texel for the sprite): the Tzimisce runners of Prelude I died in a cloud of red squares, the mod's `bloodexplosion_bloodtrail` and `bloodexplosion_spray` naming `Blood_Drip` and `bloodspeckle`, which neither the mod nor the game has. Six of the game's own 1,033 sprite references name no image either ([formats/particles.md](formats/particles.md)). Checked in captures of a runner's death before and after; no test.
 
+### Rings on the ground
+
+*OpenBL's.* Some disciplines hang a flat ring under one of the body's bones, to lie at the feet: Presence's (`D_Presence_Nova_EmitterN`, 40 units under `Bip01 Spine`), and likewise Dominate's, Dementation's and Blood Boil's, 55 to 62 units down. The bone rises and falls by a few units at each step, so the ring went under the floor and out again, and flickered as the player walked; crouched, it was gone. Such a ring is drawn one unit over the height of the feet instead, and goes up and down with them. It is one if it is `flat`, a child of the effect's root, starts 20 units or more under the bone, and no more than 12 over the feet or 30 under them. Whether the original flickers too was not checked; its files place the ring the same way.
+
+Code: `SystemPlacement::feet_z`, given by the program for effects at a bone of the player or an NPC. Test: "Particle rings on the ground" in `tests/test_particle_system.cpp`.
+
 ## Refracting
 
 A definition with a `normal` (`particles/<normal>.tga`; 33 of the 1,594) is a refracting particle: what is behind it shows through it bent, as through uneven glass. Obfuscate's broken cover is one (`d_obfuscate_broken_fx1`: `dominateember` with `bubbles_normal`, forty a second from the player's spine for ten seconds after a break, each following the body by four tenths of its motion, so a runner leaves them behind), as are Dominate's and Dementation's marks on their targets, Potence's body glow, the bullet trails' wake and the flamethrower's haze.

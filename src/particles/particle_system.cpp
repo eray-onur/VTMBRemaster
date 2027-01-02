@@ -409,6 +409,15 @@ ParticleSystem::Particle* ParticleSystem::spawn(const Definition& def, const Par
     for (std::size_t k = 0; k < 3; ++k) {
         p.position[k] = p.anchor[k] + p.offset[k] + p.radius * dir[k];
     }
+    if (placement_.feet_z && def.flat && parent && parent->parent_id == 0) {
+        // Under the bone by this much at least, and so far over or under the
+        // feet at most (a crouch brings the spine, and a ring, 20 units down).
+        constexpr float kUnder = 20.0f, kOver = 12.0f, kBelow = 30.0f;
+        const float z = p.position[2], feet = *placement_.feet_z;
+        if (z < parent->position[2] - kUnder && z < feet + kOver && z > feet - kBelow) {
+            p.ground_z = feet;
+        }
+    }
     particles_.push_back(std::move(p));
     return &particles_.back();
 }
@@ -526,6 +535,9 @@ void ParticleSystem::step(float dt) {
                 p.parent_last = now;
             }
         }
+        if (p.ground_z && placement_.feet_z && feet_last_) {
+            *p.ground_z += (*placement_.feet_z - *feet_last_) * value(p, Key::ParentSpeed, 1.0f);
+        }
         // Speeds are per second. x/y/z run along the system's axes; elevation is world up.
         const Vec3 v = to_world({value(p, Key::XSpeed, 0), value(p, Key::YSpeed, 0), value(p, Key::ZSpeed, 0)});
         p.offset[0] += v[0] * dt;
@@ -634,6 +646,7 @@ void ParticleSystem::step(float dt) {
             }
         }
     }
+    feet_last_ = placement_.feet_z;
     std::erase_if(particles_, [](const Particle& p) { return !p.alive; });
 }
 
@@ -645,6 +658,9 @@ void ParticleSystem::collect(std::vector<ParticleQuad>& out) const {
         }
         ParticleQuad q;
         q.position = p.position;
+        if (p.ground_z) {
+            q.position[2] = *p.ground_z + 1.0f; // Over the floor, clear of it.
+        }
         const float size = value(p, Key::Size, 1.0f) * p.size_scale;
         q.width = size * value(p, Key::Width, 1.0f) * p.width_scale;
         q.height = size * value(p, Key::Height, 1.0f) * p.height_scale;
