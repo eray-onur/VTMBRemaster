@@ -145,6 +145,7 @@ add_executable(openbl_tests
     test_modding.cpp
     test_anim_events.cpp
     test_shells.cpp
+    test_flamethrower.cpp
     test_melee.cpp
     test_places.cpp
     test_inspection.cpp

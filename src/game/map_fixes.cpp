@@ -190,6 +190,25 @@ int theatre(std::vector<Pairs>& entities) {
     return made;
 }
 
+int endings_b(std::vector<Pairs>& entities) {
+    int made = 0;
+    // The Kuei-jin's ending (docs/scripting/camera_tracks.md#playing): its
+    // animation keeps Ming Xiao under the floor from 97.67 to 100.03 s
+    // (frames 2931 to 3001), behind the shot of the player's face, which the
+    // tracks' 2% (CameraKey::kRate) bring on from 96.1 to 100.0 s by the
+    // shipped 6 s of the way before it. The Unofficial Patch gives that way
+    // 5 s, for a game whose tracks do not run fast, and the next shot came a
+    // second before her. A tenth over the shipped time: she is there.
+    for (const char* name : {"kueijin_camera_y", "kueijin_target_y"}) {
+        Pairs* key = find(entities, "camera_keyframe", name);
+        if (key && (value_of(*key, "MoveTime") == "5" || value_of(*key, "MoveTime") == "6")) {
+            set_value(*key, "MoveTime", "6.1");
+            ++made;
+        }
+    }
+    return made;
+}
+
 } // namespace
 
 int apply_map_fixes(std::string_view map, formats::BspFile& bsp) {
@@ -198,6 +217,8 @@ int apply_map_fixes(std::string_view map, formats::BspFile& bsp) {
         made = observatory(bsp.entity_pairs);
     } else if (formats::iequals(map, "sp_theatre")) {
         made = theatre(bsp.entity_pairs);
+    } else if (formats::iequals(map, "sp_endsequences_b")) {
+        made = endings_b(bsp.entity_pairs);
     }
     if (made > 0) {
         bsp.set_entities(std::move(bsp.entity_pairs)); // The last-value-per-key list too.

@@ -117,7 +117,7 @@ Where the bits come from:
 - **Bumped** (0x800): the player's move touched a character (`0x10147690` from the move's touch list sets misc flag 0x100; props do not count), unless a stealth kill is under way or an attack bit is set.
 
 **Breaking** (`0x10147710`, each frame while Obfuscate is up). When a breaking bit is set and the cover holds:
-- `D_ObfuscateBroke_Emitter` on `Bip01 Spine` for 10 seconds;
+- `D_ObfuscateBroke_Emitter` on `Bip01 Spine` for 10 seconds, of which it gives off its haze for the first ([PARTICLES.md](../PARTICLES.md#simulation), frames and lifetime);
 - the message for the lowest breaking bit, the 30th infobar type on (`Obfuscate_Failed_*`), after `UIHudObfFeedbackStrs`' "Level Two Obfuscate Failed: ";
 - the time it may come back: now plus `rules.txt`'s `Obfuscate_Info/Obf_Broke_Reset_Delay` (2.5 s). It is set once, as the cover goes.
 

@@ -11,6 +11,7 @@ add_library(openbl_game
     dust_motes.cpp
     break_shards.cpp
     shells.cpp
+    flamethrower.cpp
     damage_floaters.cpp
     camera.cpp
     console.cpp

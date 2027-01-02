@@ -221,15 +221,12 @@ void ParticleSystem::set_placement(const SystemPlacement& placement, const Parti
 void ParticleSystem::stop_emitting() {
     // Each looping node's loop flag (4) becomes the stopped flag (0x200),
     // which keeps it from spawning (0x200cd91c); not looping, it ends at its
-    // frames, a second without them (0x200ce380), which a root OpenBL lets
-    // live on is given back here.
+    // frames, a second without them (0x200ce380).
     stopped_ = true;
     for (Particle& p : particles_) {
         if (p.loop) {
             p.loop = false;
             p.stopped = true;
-            p.lifetime = p.key_frames;
-        } else if (!p.parent_id && p.lifetime == kForever) {
             p.lifetime = p.key_frames;
         }
     }
@@ -330,12 +327,13 @@ ParticleSystem::Particle* ParticleSystem::spawn(const Definition& def, const Par
     // `frames` sets the span keys are spread over; the lifetime is `frames`, a
     // random length between `min_frames` (or `frames`) and `max_frames`, or
     // for ever when the particle loops. Without `frames` it is a second, the
-    // particle's `fps` in frames (engine.dll 0x200c8b65); OpenBL's: an
-    // effect's root without it lives on, its effect ending it.
+    // particle's `fps` in frames (engine.dll 0x200c8b65), an effect's root
+    // as any other (0x200ce3d3, 0x200cd91c): D_ObfuscateBroke_Emitter gives
+    // off its haze for a second. Until 2027-01-02 OpenBL's roots lived on.
     p.loop = at0(def.loop, 0.0f) != 0;
     p.key_frames = def.frames ? std::max(def.frames->at(0, 1, uniform(rng_)), 1.0f) : p.fps;
-    p.lifetime = def.frames || parent ? p.key_frames : kForever;
-    if (def.max_frames && (def.frames || parent)) {
+    p.lifetime = p.key_frames;
+    if (def.max_frames) {
         const float min_frames = at0(def.min_frames, -1.0f);
         const float lo = min_frames > 0 ? min_frames : p.key_frames;
         const float hi = std::max(at0(def.max_frames, lo), lo);
@@ -482,8 +480,16 @@ void ParticleSystem::step(float dt) {
         Particle& p = particles_[i];
         p.age += dt * p.fps;
         if (p.age >= p.lifetime) {
-            p.alive = false;
-            continue;
+            // A root whose time is past gives off nothing more, but is swept
+            // only with the last of its children (engine.dll 0x200cd8c8),
+            // which follow it till then: the smoke of Cal's cigar.
+            if (p.parent_id || std::none_of(particles_.begin(), particles_.end(), [&](const Particle& c) {
+                    return c.alive && c.parent_id == p.id;
+                })) {
+                p.alive = false;
+                continue;
+            }
+            p.over = p.stopped = true;
         }
         // An effect attached to the player follows the viewer.
         if (!p.parent_id && placement_.precipitation_bounds > 0) {
@@ -629,7 +635,7 @@ void ParticleSystem::step(float dt) {
 void ParticleSystem::collect(std::vector<ParticleQuad>& out) const {
     for (const Particle& p : particles_) {
         const std::string* sprite = p.def->sprite;
-        if (!sprite || sprite->empty()) {
+        if (!sprite || sprite->empty() || p.over) {
             continue;
         }
         ParticleQuad q;

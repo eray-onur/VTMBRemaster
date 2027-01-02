@@ -103,7 +103,8 @@ public:
     // A key by the original's name held, or gone down this frame (scripted
     // runs: keys the Key list lacks, "h", "LEFTARROW", "\\").
     void hold(std::string_view name) { name_down(name, false); }
-    void press(std::string_view name) { name_down(name, true); }
+    // One the Key list has goes down there too, as a key pressed does.
+    void press(std::string_view name);
     // Text typed this frame (scripted runs).
     void type(std::string_view text) { text_ += text; }
     // Moves the mouse this frame, in pixels (scripted runs).

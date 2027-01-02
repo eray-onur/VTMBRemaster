@@ -146,6 +146,18 @@ void Input::name_down(std::string_view name, bool pressed) {
     }
 }
 
+void Input::press(std::string_view name) {
+    for (std::size_t k = 0; k < keys_.size(); ++k) {
+        const std::string_view key = name_of(static_cast<Key>(k));
+        if (std::equal(key.begin(), key.end(), name.begin(), name.end(), [](char a, char b) {
+                return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b));
+            })) {
+            keys_[k] = pressed_[k] = true;
+        }
+    }
+    name_down(name, true);
+}
+
 void Input::name_up(std::string_view name) {
     std::erase_if(down_names_, [&](const std::string& n) { return same(n, name); });
 }

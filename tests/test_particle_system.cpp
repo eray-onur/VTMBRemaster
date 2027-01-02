@@ -230,6 +230,33 @@ TEST_CASE("Emitters within emitters: a second's life without frames, and no scal
     CHECK(clouds <= 12);
 }
 
+TEST_CASE("An effect's root without frames gives off for a second, and what loops by itself stays") {
+    auto lib = library({
+        // Strauss and his three coming out of Obfuscate (D_ObfuscateBroke_Emitter,
+        // sp_endsequences_b): never turned off, and it hung on them for good.
+        {"particles/broke.txt", R"(Particle { fps "60" spawn { particle "haze" rate "40" } })"},
+        {"particles/haze.txt", R"(Particle { frames "60" sprite "ember" })"},
+        // Moth_Emitter in small: one burst of what loops.
+        {"particles/moths.txt", R"(Particle { loop "0" fps "30" spawn { particle "moth" burst "2" } })"},
+        {"particles/moth.txt", R"(Particle { loop "1" frames "60" sprite "moth" })"},
+    });
+    ParticleSystem broke(lib, "broke", {0, 0, 0});
+    broke.advance(0.9f);
+    CHECK(broke.particle_count() > 30);
+    broke.advance(0.9f);
+    CHECK(!quads(broke).empty()); // The last of them, two seconds long.
+    broke.advance(1.4f);
+    CHECK(broke.particle_count() == 0);
+    ParticleSystem moths(lib, "moths", {0, 0, 0});
+    moths.advance(20.0f);
+    CHECK(quads(moths).size() == 2);
+    moths.move_to({50, 0, 0}); // They go on following it.
+    moths.advance(0.1f);
+    for (const auto& q : quads(moths)) {
+        CHECK(q.position[0] == doctest::Approx(50.0f));
+    }
+}
+
 TEST_CASE("A particle without fps runs at 30, whatever its emitter's") {
     auto lib = library({
         {"particles/emitter.txt", R"(Particle { loop "1" fps "10" spawn { particle "glow" burst "1" } })"},

@@ -280,6 +280,7 @@ private:
         std::optional<float> along;
         Vec3 along_last{};
         bool stopped = false; // Spawns nothing more (stop_emitting).
+        bool over = false;    // The root, its time past, kept for its children to follow.
         bool outdoors_only = false; // A child of a `precipitation` root: ends out of ParticleWorld::outdoors.
         std::vector<Emitter> emitters; // One per Definition::spawns entry.
         float floor_z = -std::numeric_limits<float>::infinity(); // Precipitation ends here.

@@ -37,6 +37,7 @@ The other pages mark the same things as *OpenBL's*. A new difference in how the 
 | Spent shells | Almost none in first person; the player's in third person; none from others' guns | From everyone's guns, in both views (looks and sounds only) | [models.md](formats/models.md#shells-and-clips) |
 | Throwing stars | Never finished, and given by nothing | Work, if a mod or the console gives them | [melee.md](scripting/melee.md#throwing-stars) |
 | Holding the trigger while drawing a gun | The shot can come before the gun is up | The gun is drawn first | [melee.md](scripting/melee.md#the-draw) |
+| The flamethrower | A link of fire and a round every frame, so the faster the computer the sooner it is empty; where it meets stone or a prop nothing is seen | 30 a second at any frame rate. Flames flare wherever the stream meets something, and it lights its surroundings (the last two looks only) | [melee.md](scripting/melee.md#the-flamethrower) |
 | After the claws or the war form | The heaviest thing carried may come to hand | What was held before comes back | [melee.md](scripting/melee.md#claws) |
 | Obfuscate's stealth blow | At levels 1 and 2, and just after it has run out, the blow does no damage (a slip) | An ordinary blow's damage | [perception.md](scripting/perception.md#obfuscate) |
 | **Talking from Obfuscate** (agreed; Alternative Balancing) | Nobody it hides the player from answers. Below level 5 the use key breaks it and the next press talks; at 5 it holds | One press talks, and a conversation breaks it at every level | [perception.md](scripting/perception.md#obfuscate) |
@@ -138,7 +139,7 @@ The other pages mark the same things as *OpenBL's*. A new difference in how the 
 |---|---|---|---|
 | **The cops still looking for one on arrival** (agreed) | The line that says so is sent, but as far as is known does not show | It shows, with its sound | [areas.md](scripting/areas.md#coming-to-another-kind) |
 | The console's `map` while a game is played | Starts a new game there, the character lost | The game goes on there: the character, the story and the maps visited are kept (`map NAME anew` starts that map over; the endings' maps always start over) | [UI.md](UI.md#going-to-a-map) |
-| Slips in the maps | The observatory's stairs, skylights, doors, cable car, timer and the music after the werewolf, and the theatre's stake in the Embrace | Corrected as the map loads | [ORIGINAL_ISSUES.md](ORIGINAL_ISSUES.md#developer-slips-in-code) |
+| Slips in the maps | The observatory's stairs, skylights, doors, cable car, timer and the music after the werewolf, the theatre's stake in the Embrace, and a shot of Ming Xiao's ending | Corrected as the map loads | [ORIGINAL_ISSUES.md](ORIGINAL_ISSUES.md#developer-slips-in-code) |
 | Sneaking bonus of a dark place | Saving and loading inside it adds the bonus again, for good (a slip) | It does not | [ORIGINAL_ISSUES.md](ORIGINAL_ISSUES.md#developer-slips-in-code) |
 | Knobs of a door that starts open | Hang where the door would be shut (`ch_lotus_1`; read in its code, not seen) | Are on the door | [locks.md](scripting/locks.md#a-door-the-map-turns) |
 | A name in character creation | May be left empty | Must be given | [UI.md](UI.md#character-creation) |

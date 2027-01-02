@@ -1,4 +1,5 @@
 #include "openbl/formats/keyvalues.hpp"
+#include "openbl/game/map_fixes.hpp"
 #include "openbl/game/nav.hpp"
 #include "openbl/game/npc_actions.hpp"
 #include "openbl/game/scripted_sequences.hpp"
@@ -147,6 +148,33 @@ TEST_CASE("Camera tracks: a position and a target track, their outputs, the rest
     s.to(12.6);
     CHECK_FALSE(s.world->camera_override());
     CHECK_FALSE(s.world->camera_plays(s.id("Cam_1"), false));
+}
+
+TEST_CASE("Camera tracks: Ming Xiao is back before the shot behind the player, in the Kuei-jin's ending") {
+    // sp_endsequences_b's two keys before the player's face: 6 s in the
+    // game's map, 5 in the Unofficial Patch's; another time is left alone.
+    for (const auto& [shipped, corrected] : {std::pair{"6", "6.1"}, std::pair{"5", "6.1"}, std::pair{"4", "4"}}) {
+        CAPTURE(shipped);
+        formats::BspFile bsp;
+        std::string text = R"({ "classname" "worldspawn" })";
+        for (const char* name : {"kueijin_camera_y", "kueijin_target_y", "kueijin_camera_w"}) {
+            text += std::string("\n{ \"classname\" \"camera_keyframe\" \"targetname\" \"") + name + "\" \"MoveTime\" \"" +
+                    shipped + "\" }";
+        }
+        bsp.set_entities(formats::parse_bsp_entity_pairs(text));
+        const auto move_time = [&](std::size_t n) {
+            for (const auto& [k, v] : bsp.entity_pairs[n]) {
+                if (k == "MoveTime") {
+                    return v;
+                }
+            }
+            return std::string();
+        };
+        game::apply_map_fixes("sp_endsequences_b", bsp);
+        CHECK(move_time(1) == corrected);
+        CHECK(move_time(2) == corrected);
+        CHECK(move_time(3) == shipped); // Another key.
+    }
 }
 
 TEST_CASE("Camera tracks: camera_kill removes the tracks and the map's cameras, and the view is the player's") {

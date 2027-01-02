@@ -87,6 +87,7 @@
 #include "openbl/render/shard_renderer.hpp"
 #include "openbl/game/break_shards.hpp"
 #include "openbl/game/shells.hpp"
+#include "openbl/game/flamethrower.hpp"
 #include "openbl/game/broken_glass.hpp"
 #include "openbl/game/glass_fracture.hpp"
 #include "openbl/game/glass_sounds.hpp"
@@ -1789,6 +1790,10 @@ public:
         npc_powers_.reset();
         crosses_.clear();
         player_bolts_.clear();
+        flames_.clear();
+        flame_hits_.clear();
+        flame_line_.reset();
+        flame_held_ = false;
         stuck_bolts_.clear();
         muzzle_shots_.clear();
         dynamic_lights_.clear();
@@ -3172,6 +3177,9 @@ public:
             fighter_.press(melee_moves_, held, !player.on_ground(), player_clock_);
             last_attack_ = fight_clock_; // Readied for 5 s (0x1015fdf0).
             simulation_->perception().note_player_action(sim::kObfuscateAttacking);
+        }
+        if (flame_held_ || flames_.firing()) {
+            flame_line_ = flame_line(player, camera);
         }
         // Committed to an attack, the controls do nothing until it is over
         // (as in the original): the attack's own motion carries the player,
@@ -9236,6 +9244,9 @@ private:
     std::vector<CharacterEffect> timed_effects_;
     std::map<std::uint32_t, std::size_t> bullet_trails_; // Bullets in flight: their trail effects.
     std::map<std::uint32_t, std::size_t> ball_trails_;   // Energy balls in flight: theirs.
+    std::map<std::uint32_t, std::size_t> flame_trails_;  // The flamethrower's links in the air: theirs.
+    std::optional<CharacterEffect> flame_muzzle_;        // The flames at its muzzle.
+    bool flame_muzzle_active_ = false;                   // Firing (its Active emitter), or the Inactive one.
     std::map<sim::EntityId, CharacterEffect> charge_effects_; // The ball charging in a thrower's hand.
     std::map<sim::EntityId, std::vector<CharacterEffect>> andrei_glow_; // His charge in both hands.
     std::map<sim::EntityId, std::pair<std::string, CharacterEffect>> aura_effects_; // Auspex's, by character.
@@ -10035,6 +10046,9 @@ private:
                       float time) {
         if (!particles_ || !characters_ || !simulation_->rules()) {
             return;
+        }
+        if (game::is_flamethrower(item)) {
+            return; // Its own flames are at the muzzle (update_flame_effects).
         }
         const auto& items = simulation_->rules()->item_defs;
         const auto def = items.find(item);
@@ -11704,6 +11718,7 @@ private:
                 ++it;
             }
         }
+        update_flame_effects(time);
         // The second Tzimisce creation's bolts: their trails
         // (Tzim2_launch_emitter) where they fly; a bolt gone, its trail
         // gives off no more and what it gave off lives out its 10 s
@@ -14105,6 +14120,10 @@ private:
         if (fight_clock_ < next_shot_) {
             return;
         }
+        if (game::is_flamethrower(readied_gun_)) {
+            flame_held_ = true; // No shots: its stream (update_flames).
+            return;
+        }
         // The next shot's wait on the world's clock: the gun's over the
         // Celerity rate (CWeaponRanged::Attack, 0x102386d7), so it fires as
         // often as ever as the player sees it, the world slowed. A press
@@ -14242,6 +14261,277 @@ private:
         resolve_shot(player, pellets, static_cast<float>(pellets.size()), shot_weapon, readied_gun_, gun_knockback_,
                      skill);
     }
+    // The flamethrower (docs/scripting/melee.md#the-flamethrower;
+    // game::Flamethrower). Where its links leave and which way: as another
+    // gun's shot in third person; in first person from the muzzle that is
+    // seen (the original's: the one in the body's hands, unseen there), to
+    // what the eyes look at.
+    ShotLine flame_line(const sim::Player& player, const app::Camera& camera) const {
+        ShotLine line = shot_line(player, camera);
+        if (!view_model_) {
+            return line;
+        }
+        const auto seen = seen_muzzle(line.direction);
+        if (!seen || simulation_->trace(line.from, *seen, {0, 0, 0}, {0, 0, 0}, sim::contents::Shot, player.id()).fraction < 1.0f) {
+            return line;
+        }
+        constexpr float kMeet = 250.0f; // About as far as it reaches.
+        formats::Vec3 d{};
+        for (std::size_t k = 0; k < 3; ++k) {
+            d[k] = line.from[k] + line.direction[k] * kMeet - (*seen)[k];
+        }
+        const float len = std::max(std::hypot(d[0], d[1], d[2]), 1.0f);
+        return {*seen, {d[0] / len, d[1] / len, d[2] / len}};
+    }
+    // Its frame: the trigger, the links given off and flown, whom they burn.
+    void update_flames(sim::Player& player, float dt) {
+        const bool ready = gun_ready_ && game::is_flamethrower(readied_gun_) && !player.dead();
+        const bool held = std::exchange(flame_held_, false) && ready && !reloading_;
+        const sim::Character* me = player.character();
+        // Weapons/Ranged/Flamethrower's, one after another on the weapon's
+        // channel (1); Empty.wav on the item's (4).
+        const auto sound = [&](const char* name, int channel) {
+            return simulation_->play_on_channel(player.id(), channel,
+                                                std::string("weapons/ranged/flamethrower/") + name + ".wav");
+        };
+        if (!ready) {
+            if (flames_.put_away()) {
+                sound("Deactivate", 1);
+            }
+        } else {
+            int& rounds = magazine(readied_gun_);
+            const float felt = dt * (me ? sim::celerity_rate(*me) : 1.0f);
+            const game::Flamethrower::Beat beat = flames_.trigger(held, rounds, fight_clock_, felt);
+            if (beat.lit) {
+                flame_sound_ = sound("Activate", 1);
+                flame_attack_at_ = fight_clock_;
+                std::cout << "flamethrower: lit (" << rounds << " left)\n";
+            } else if (flames_.firing() && held && !simulation_->sound_playing(flame_sound_)) {
+                flame_sound_ = sound("Activate", 1); // OpenBL's: it lasts 7 s, and a full tank may burn for longer.
+            }
+            if (beat.out) {
+                sound("Deactivate", 1);
+                std::cout << "flamethrower: out (" << rounds - beat.rounds << " left)\n";
+            }
+            if (beat.empty) {
+                sound("Empty", 4);
+                view_activity("ACT_VM_DRYFIRE");
+                std::cout << "flamethrower: empty\n";
+            }
+            if (view_cvars_.infinite_ammo < 2) {
+                rounds -= beat.rounds;
+            }
+            if (beat.links > 0 && flame_line_) {
+                const float world = felt > 0.0f ? dt / felt : 1.0f;
+                for (int k = beat.links - 1; k >= 0; --k) {
+                    flames_.add(flame_line_->from, flame_line_->direction, player.velocity(),
+                                (beat.late + static_cast<float>(k) / game::Flamethrower::kLinksPerSecond) * world);
+                }
+            }
+            // What every shot does, each Attack_Rate.
+            if (flames_.firing() && fight_clock_ >= flame_attack_at_) {
+                flame_attack_at_ = fight_clock_ + gun_rate_ / (me ? sim::celerity_rate(*me) : 1.0f);
+                simulation_->note_combat();
+                simulation_->make_noise(sim::NoiseType::PlayerGunshotBase, player.eye(), player.id());
+                simulation_->perception().note_player_action(sim::kObfuscateAttacking |
+                                                             sim::kObfuscateAttackingNotStealth);
+                view_activity("ACT_VM_PRIMARYATTACK");
+                last_attack_ = fight_clock_;
+                body_layer(me, "ACT_RANGE_ATTACK1_LAYER", true);
+            }
+        }
+        const float skill = me ? static_cast<float>(me->trait(gun_weapon_.feat).value_or(0)) : 0.0f;
+        const auto burn = [&](ShotPellet p, const formats::Vec3& at) {
+            if (!p.victim || sim::dead(*p.victim) || !flames_.burns(p.id, fight_clock_)) {
+                return;
+            }
+            p.from = at; // (No less for the way it came.)
+            p.group = 0;
+            p.at = at;
+            std::cout << "flames";
+            resolve_shot(player, {p}, 1.0f, gun_weapon_, "item_w_flamethrower", gun_knockback_, skill, true);
+        };
+        flames_.fly(dt, [&](const game::Flamethrower::Link&, const formats::Vec3& from, const formats::Vec3& to) {
+            formats::Vec3 d{to[0] - from[0], to[1] - from[1], to[2] - from[2]};
+            const float len = std::hypot(d[0], d[1], d[2]);
+            if (len < 1e-3f) {
+                return false;
+            }
+            d = {d[0] / len, d[1] / len, d[2] / len};
+            ShotPellet p = trace_pellet(player, from, d, len);
+            const formats::Vec3 end = p.at ? *p.at : p.t.fraction < 1.0f ? p.t.end : to;
+            // Water puts it out (the original's trace stops at it).
+            const sim::Trace water = simulation_->trace(from, end, {0, 0, 0}, {0, 0, 0}, sim::contents::Water, player.id());
+            if (!water.start_solid && water.fraction < 1.0f) {
+                flame_hits_.push_back({water.end, water.normal, 'S'});
+                return true;
+            }
+            if (!p.met()) {
+                return false;
+            }
+            if (p.victim) {
+                burn(p, end);
+            } else if (!p.t.start_solid) {
+                // Wood and computers burn on where it is the world's; on the
+                // rest it flares up. (OpenBL's: on props too, which the
+                // original's flames only end at.)
+                const ImpactHit hit = surface_hit(p.t);
+                const bool world = p.t.entity <= 0 || !p.e;
+                const bool burns = world && (hit.material == 'W' || hit.material == 'P');
+                if (!burns || flames_.light_wood(hit.point, fight_clock_)) {
+                    flame_hits_.push_back({hit.point, hit.normal, burns ? 'W' : 'N'});
+                }
+            }
+            return true;
+        });
+        // And whoever a link passes within its radius (0x103e3930), and
+        // whoever stands in burning wood, the player too (0x103e20c0).
+        const bool wood = flames_.wood_due(fight_clock_);
+        if (flames_.links().empty() && !wood) {
+            return;
+        }
+        for (sim::EntityId id = 0; id < simulation_->entity_count(); ++id) {
+            const sim::Entity* e = simulation_->entity(id);
+            if (!e || e->hidden() || e->removed() || !sim::npc_character_class(e->classname())) {
+                continue;
+            }
+            const sim::NpcHull hull = sim::npc_hull(*e);
+            const formats::Vec3 at = e->position();
+            const formats::Vec3 lo{at[0] + hull.mins[0], at[1] + hull.mins[1], at[2] + hull.mins[2]};
+            const formats::Vec3 hi{at[0] + hull.maxs[0], at[1] + hull.maxs[1], at[2] + hull.maxs[2]};
+            if (const auto* link = flames_.near(lo, hi)) {
+                ShotPellet p;
+                p.dir = link->velocity;
+                const float len = std::max(std::hypot(p.dir[0], p.dir[1], p.dir[2]), 1e-3f);
+                p.dir = {p.dir[0] / len, p.dir[1] / len, p.dir[2] / len};
+                p.end = link->position;
+                p.id = id;
+                p.e = e;
+                p.victim = simulation_->character(id);
+                burn(p, link->position);
+            }
+            if (const int points = wood ? flames_.wood_at(at) : 0; points > 0) {
+                simulation_->hurt_npc(id, static_cast<float>(points), sim::damage_bits::Burn, player.id());
+            }
+        }
+        if (const int points = wood && !player.dead() ? flames_.wood_at(player.feet()) : 0; points > 0) {
+            const int taken = player.hurt(*simulation_, static_cast<float>(points), sim::damage_bits::Burn);
+            std::cout << "flamethrower: the player stands in the fire, " << taken << " damage\n";
+        }
+    }
+    // Its flames as they are seen (client.dll 0x10027860, 0x10027990,
+    // 0x100280a0): Flamethrower_Chain_emitter on each link (attach type 8,
+    // its children going with it, 0x100b1f80), gone at once with one that
+    // met something; at the muzzle the Active emitter while it fires, the
+    // Inactive one after; and where the links end, by the surface.
+    void update_flame_effects(float time) {
+        std::set<std::uint32_t> flying;
+        for (const game::Flamethrower::Link& l : flames_.links()) {
+            flying.insert(l.number);
+            auto it = flame_trails_.find(l.number);
+            if (it == flame_trails_.end()) {
+                const auto index = particles_->add("Flamethrower_Chain_emitter", l.position);
+                if (!index) {
+                    continue;
+                }
+                it = flame_trails_.emplace(l.number, *index).first;
+            }
+            particles_->place(it->second, l.position, {});
+        }
+        for (const std::uint32_t number : flames_.take_struck()) {
+            if (const auto it = flame_trails_.find(number); it != flame_trails_.end()) {
+                particles_->remove(it->second);
+                flame_trails_.erase(it);
+            }
+        }
+        const auto ends = [&](std::size_t index, float seconds) {
+            particles_->stop(index);
+            CharacterEffect fx;
+            fx.index = index;
+            fx.until = time + seconds;
+            fx.fixed = std::array<float, 3>{0, 0, 0}; // (Where it was left.)
+            ending_effects_.push_back(std::move(fx));
+        };
+        std::erase_if(flame_trails_, [&](const auto& trail) {
+            if (flying.contains(trail.first)) {
+                return false;
+            }
+            ends(trail.second, 2.0f);
+            return true;
+        });
+        const bool ready = gun_ready_ && game::is_flamethrower(readied_gun_);
+        const std::int32_t model = view_model_ ? render::CharacterRenderer::kViewModel : render::CharacterRenderer::kPlayerBody;
+        const bool firing = ready && flames_.firing();
+        if (flame_muzzle_ && (!ready || flame_muzzle_->entity != model || flame_muzzle_active_ != firing)) {
+            ends(flame_muzzle_->index, 4.0f);
+            flame_muzzle_.reset();
+            if (!ready) {
+                flame_muzzle_active_ = false;
+            }
+        }
+        if (ready && !flame_muzzle_ && (firing || flame_muzzle_active_)) {
+            flame_muzzle_ = start_effect(firing ? "Flamethrower_Muzzle_Active_emitter" : "Flamethrower_Muzzle_Inactive_emitter",
+                                         model, "muzzle", false, {}, -1.0f, CharacterEffect::Screen::No,
+                                         view_model_ ? CharacterEffect::Fit::Attachment : CharacterEffect::Fit::HeldAttachment);
+        }
+        if (ready) {
+            flame_muzzle_active_ = firing;
+        }
+        if (flame_muzzle_) {
+            place_effect(*flame_muzzle_);
+        }
+        for (const FlameHit& h : std::exchange(flame_hits_, {})) {
+            // (OpenBL's: one a tenth of a second at a spot; the original's
+            // every link makes its own.)
+            std::erase_if(flame_shown_, [&](const auto& s) { return time >= s.second || time < s.second - 1.0f; });
+            if (h.material != 'W') {
+                const bool shown = std::any_of(flame_shown_.begin(), flame_shown_.end(), [&](const auto& s) {
+                    return std::hypot(s.first[0] - h.at[0], s.first[1] - h.at[1], s.first[2] - h.at[2]) < 32.0f;
+                });
+                if (shown) {
+                    continue;
+                }
+                flame_shown_.emplace_back(h.at, time + 0.1f);
+            }
+            const char* const effect = h.material == 'W'   ? "flamethrower_hit_flame-emitter"
+                                       : h.material == 'S' ? "flamethrower_hit_steam-emitter"
+                                                           : "flamethrower_hit_none-emitter";
+            const float pitch = -std::asin(std::clamp(h.normal[2], -1.0f, 1.0f)) * 57.29577951308232f;
+            const float yaw = std::atan2(h.normal[1], h.normal[0]) * 57.29577951308232f;
+            if (const auto index = particles_->add(effect, h.at, {pitch, yaw, 0.0f})) {
+                timed_effects_.push_back(CharacterEffect{*index, 0, {}, false, CharacterEffect::Screen::No, {0, 0, 0},
+                                                         time + 8.0f});
+                timed_effects_.back().fixed = h.at;
+            }
+        }
+        // *OpenBL's:* its light, as a burning bolt's: one in the middle of
+        // the stream and one at its head.
+        if (combat_effects_ && !flames_.links().empty()) {
+            const auto light = [&](const formats::Vec3& at, float radius, int key) {
+                const float t = time * 11.0f + static_cast<float>(key) * 2.0f;
+                const float flicker = 0.85f + 0.1f * std::sin(t) + 0.05f * std::sin(t * 2.7f + 1.3f);
+                dynamic_lights_.add({at[0], at[1], at[2]}, 255, 140, 50, 0, radius * flicker, 0.1f, 0.0f, time,
+                                    render::kProjectileLightKey + 0xfffff0 + key)
+                    .steady = true;
+            };
+            const auto& links = flames_.links();
+            light(links[links.size() / 2].position, 260.0f, 0);
+            light(links.front().position, 220.0f, 1);
+        }
+    }
+    game::Flamethrower flames_;
+    bool flame_held_ = false;            // Its attack held this frame.
+    std::optional<ShotLine> flame_line_; // Where its links leave now.
+    float flame_attack_at_ = 0.0f;
+    sim::SoundId flame_sound_ = 0;
+    // Where its links ended since the last frame drawn: 'W' wood that
+    // burns, 'S' water, 'N' the rest.
+    struct FlameHit {
+        formats::Vec3 at{}, normal{};
+        char material = 'N';
+    };
+    std::vector<FlameHit> flame_hits_;
+    std::vector<std::pair<formats::Vec3, float>> flame_shown_; // Flares not long ago, and till when.
     // As far as the original's shots reach (the bullet function's distance).
     static constexpr float kShotReach = 56755.84f;
     // A pellet's way from `from` along `dir` (a unit vector), `reach` units
@@ -14594,7 +14884,7 @@ private:
     // of `pellet_count`).
     void resolve_shot(sim::Player& player, const std::vector<ShotPellet>& pellets, float pellet_count,
                       const sim::MeleeWeapon& shot_weapon, const std::string& gun,
-                      const sim::KnockbackDistances& gun_knockback, float skill) {
+                      const sim::KnockbackDistances& gun_knockback, float skill, bool flames = false) {
         using Pellet = ShotPellet;
         const formats::Vec3 eye = player.eye();
         const sim::Character* me = player.character();
@@ -14604,7 +14894,9 @@ private:
         std::map<sim::EntityId, int> struck;            // Living NPCs and props, by pellets.
         std::map<sim::EntityId, const Pellet*> last_on; // The last pellet on each.
         for (const Pellet& p : pellets) {
-            push_ragdoll(player, p.from, p.t.fraction < 1.0f ? p.t.end : p.end);
+            if (!flames) {
+                push_ragdoll(player, p.from, p.t.fraction < 1.0f ? p.t.end : p.end);
+            }
             const bool living = p.victim && !sim::dead(*p.victim);
             if (living || (!p.victim && p.t.fraction < 1.0f && p.t.entity > 0 && p.e)) {
                 ++struck[p.id];
@@ -14735,7 +15027,7 @@ private:
             // Each pellet's impact on the hitbox it met (RangedDamage,
             // 0x10268330): norm with damage done, soak with none.
             for (const Pellet& p : pellets) {
-                if (p.id != id || p.victim != victim) {
+                if (p.id != id || p.victim != victim || flames) { // (Fire leaves no hole and draws no blood.)
                     continue;
                 }
                 const ImpactHit hit = character_hit(id, static_cast<std::int32_t>(id), std::string(e->value("model")),
@@ -14746,7 +15038,7 @@ private:
             // Blood behind it, by the attack value; none for less than a
             // point, nor for a shot in the head that kills (the NPC's
             // TraceAttack, 0x10266780).
-            if (points >= 1.0f && !(last.group == 1 && killed)) {
+            if (points >= 1.0f && !(last.group == 1 && killed) && !flames) {
                 bleed(last.at ? *last.at : last.t.end, last.dir, gun_bleed_bits(weapon_kind(std::string(gun))),
                       static_cast<float>(h.lethality), id);
             }
@@ -15444,6 +15736,7 @@ private:
             // The player's bolts on their way (the world's clock, slowed
             // with it).
             update_player_bolts(*player, bolt_dt);
+            update_flames(*player, bolt_dt);
             for (game::NpcCombat::Landed& l : npc_combat_.take_landed()) {
                 stick_bolt(l.number, l.model, l.particles, l.position, l.direction, l.entity, -1);
             }
@@ -20244,14 +20537,14 @@ int run(const Options& given, Display& kept, Run& state) {
         if (interactive) {
             std::cout << "controls: with --map and no --walk, right mouse look, WASD move, E/Q or Space/Ctrl up and down,\n"
                          "          Shift fast, wheel speed; else the game's (to fly there: sv_cheats 1, then noclip);\n"
-                         "          C copy the view as --pos/--angles, P pause the scene clock, Esc the main menu (quits the test cube)\n";
+                         "          C copy the view as --pos/--angles, P there pause the scene clock, Esc the main menu (quits the test cube)\n";
         }
         std::string title = session ? "VTMBRemastered - " + session->map() : "VTMBRemastered";
         auto last = start_time;
         auto title_time = start_time;
         int title_frames = 0;
         float scene_clock = 0.0f; // Wall-clock seconds, stopped while paused.
-        bool clock_held = false;      // P: the clock alone, the player walks on.
+        bool clock_held = false;      // P in the map view: the scene's clock.
         // A window that pauses the game is up (docs/UI.md#windows-and-the-game).
         // The game of one player: one of several would leave this false, and
         // the player is held by the window either way.
@@ -21846,7 +22139,12 @@ int run(const Options& given, Display& kept, Run& state) {
             // would pause the scene's clock.
             const bool typing = terminal || (menu_open && load_open && load_dialog && load_dialog->new_save_selected()) ||
                                 (creating && sheet && sheet->typing_name);
-            if (!typing && input.pressed(platform::Key::P)) {
+            // The map view's alone: in the game P is a key like any other, and
+            // the Unofficial Patch's "skip" is on it, whose free roam from the
+            // credits is a level change, which a held clock never came to.
+            if (scene->walking()) {
+                clock_held = false;
+            } else if (!typing && input.pressed(platform::Key::P)) {
                 clock_held = !clock_held;
             }
             // The game's clock stops while the menu is up; the menu has its own.
