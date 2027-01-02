@@ -23,9 +23,12 @@ sim::Rules rules_of_two_clans() {
     sim::Rules r = character_rules();
     r.stats[2].stats = {stat_def("Auspex", 0, -1, 5), stat_def("Obfuscate", 0, -1, 5), stat_def("Celerity", 0, -1, 5)};
     r.stats[0].stats.push_back(stat_def("FaithPoints", 0, 0, 15));
+    for (formats::CharTemplate& known : r.templates) {
+        known.general.push_back({"Kindred", "1"}); // (A template that does not name it is no vampire's.)
+    }
     formats::CharTemplate t;
     t.template_name = "Player_Brujah";
-    t.general = {{"Clan", "Brujah"}};
+    t.general = {{"Clan", "Brujah"}, {"Kindred", "1"}};
     t.attributes = {{"Strength", "3"}, {"BloodPool", "8"}, {"Starting_Equipment", "Player_Kindred"}};
     t.disciplines = {{"Celerity", "1"}, {"Auspex", "0"}};
     r.templates.push_back(t);

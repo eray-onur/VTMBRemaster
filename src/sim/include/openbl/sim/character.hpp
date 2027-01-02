@@ -640,6 +640,12 @@ public:
         int order = 0; // When it was turned on, against the others (renewing keeps it).
     };
     std::map<std::string, DisciplineTime, ILess> discipline_time;
+    // OpenBL's: how far the world is behind the pace the player's Celerity
+    // gives it (sim::ease_celerity), as the logarithm of a factor on
+    // celerity_rate, and how fast it makes it up, a second of the player's.
+    // The level it was last seen at (-1: not yet). Not saved.
+    float celerity_lag = 0, celerity_lag_speed = 0;
+    int celerity_seen = -1;
     // Powers turned on since the player last took them (their active stat
     // names), for their sounds, the message line and events_player's
     // OnActivate<X>; renewing adds none.

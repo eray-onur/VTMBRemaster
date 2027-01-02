@@ -17,7 +17,7 @@ namespace openbl::render {
 
 namespace {
 
-constexpr std::size_t kHeader = 24; // uint4s (shaders/rain.hlsl).
+constexpr std::size_t kHeader = 32; // uint4s (shaders/rain.hlsl).
 constexpr std::uint32_t kQuads = RainRenderer::kMaxDrops;
 
 struct PushConstants {
@@ -112,6 +112,14 @@ void RainRenderer::draw(rhi::CommandList& cmd, const std::array<float, 16>& view
     set(2, 0, frame.wind[0]);
     set(2, 1, frame.wind[1]);
     set(2, 2, kFallSpeed);
+    set(2, 3, std::max(frame.slowed, 1.0f));
+    const std::size_t passed = std::min(frame.passed.size(), kMaxPassed);
+    data_[7 * 4 + 3] = static_cast<std::uint32_t>(passed);
+    for (std::size_t i = 0; i < passed; ++i) {
+        for (std::size_t k = 0; k < 4; ++k) {
+            set(24 + i, k, frame.passed[i][k]);
+        }
+    }
     for (std::size_t k = 0; k < 3; ++k) {
         set(3, k, frame.camera_velocity[k]);
     }

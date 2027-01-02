@@ -303,7 +303,22 @@ Code: the program picks the target each frame and logs `auspex: looks at X`; `Ch
 
 Code: `render::ScreenFeedback::trails`, `shaders/celerity_trails.hlsl`; `find_trail_movers` in the program picks the movers. Checked in hidden runs in `sm_warehouse_1`, at 30 and 200 frames a second, at level 5, in both views; no test covers it.
 
+- **Enemies who are fast themselves** (with [copies of their own](#the-trail-of-copies): a script's Celerity or `SetMovementMultiplier`, the Sabbat gunmen, an enemy vampire's own power) leave a stronger trail, half as bright again as they are, so that one sees where they come from and where they are going. It is drawn without the player's Celerity too, falling to 37% in 0.22 s then.
+
 What the world sounds like meanwhile: [AUDIO.md](../AUDIO.md#slowed-sounds).
+
+### Celerity's feel
+
+*OpenBL's* (agreed by the owner, 2027-01-02; no options, by the owner's wish). Seen and heard only: the speed of the player's own acts in their own time, damage, how long it lasts and its blood are as they were. With [Original Look](../UI.md#original-look) the view does not widen and the wakes, trails and dust are not drawn.
+
+- **The world winds down, and up again,** over a quarter of a second of the player's time, where it changed at once (`sim::ease_celerity`; `sim::celerity_rate` is the eased pace throughout, so nothing that asks for it falls out of step; waits set once, as till the next shot, count the easing in, `sim::celerity_wait`). Enemies' own Celerity still changes at once.
+- **The view widens for a moment** as it begins: by 3% and 1% a level (8% at level 5) in 0.1 s, back over half a second; and narrows by 3.5% for a third of a second as it ends (`game::CelerityFeel::widen`, `app::Camera::widen`: the picture alone; the crosshair's aim and the mouse do not change).
+- **Its last second is heard and seen:** the world's sounds swell back towards their own pace three times, each more than the last, and the trails grow faint with them (`sim::celerity_ending`). Not when it will renew itself.
+- **Slowed bullets cut the air** (level 3 and up): behind each a thin cone of up to 150 units bends what is seen through it, in rings that stand where the bullet left them (the third kind of rectangle in `shaders/celerity_trails.hlsl`). The original's own trail, `BulletTrail_Emitter`'s small distortions, is drawn as before; next to nothing was seen of it. One that passes within 130 units of the player's head is heard as it does, once, from where it is nearest (`weapons/melee/katana/swish_1` to `3`, lowered with the world's sounds). The original's near miss is silent ([damage.md](damage.md#tracers)).
+- **The rain hangs:** to one 2.5 times as fast as it a drop's streak is as much shorter, and thicker, and no drop is where it would have come down through the player's body, so a runner leaves a hole in it for a moment (`render::RainFrame::slowed`, `passed`). Only in [Enhanced Rain](../RENDERING.md#enhanced-rain).
+- **The air is stirred:** the dust in the lamps' light ([RENDERING.md](../RENDERING.md#dust-in-the-light)) is drawn along behind a running player and settles again, and on dry ground each step throws up a little dust, which hangs in the slowed world (part of [Wet Footsteps](../RENDERING.md#wet-footsteps), which knows the ground).
+
+Code: `game::CelerityFeel`. Tests: `tests/test_celerity.cpp`.
 
 ### The trail of copies
 

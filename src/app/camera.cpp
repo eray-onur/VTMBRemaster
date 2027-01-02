@@ -38,7 +38,8 @@ glm::mat4 Camera::view() const {
 }
 
 glm::mat4 Camera::projection(float aspect, float z_near) const {
-    glm::mat4 p = render::perspective(glm::radians(fov), aspect, z_near, 65536.0f);
+    const float angle = widen == 1.0f ? glm::radians(fov) : 2.0f * std::atan(std::tan(glm::radians(fov) * 0.5f) * widen);
+    glm::mat4 p = render::perspective(angle, aspect, z_near, 65536.0f);
     p[1][1] *= -1.0f; // Vulkan clip space has +Y down.
     return p;
 }

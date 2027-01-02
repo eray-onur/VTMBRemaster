@@ -1299,6 +1299,7 @@ bool Session::advance(double seconds) {
     if (sim::Player* p = current_->world->player(); p && p->character()) {
         p->character()->paired = p->feeding() != sim::kNoEntity;
         p->character()->sync_equip_effects(); // The occult items carried.
+        sim::ease_celerity(*p->character(), std::max(seconds, 0.0) * sim::celerity_rate(*p->character()));
         sim::run_disciplines(*p->character(), std::max(seconds, 0.0) * sim::celerity_rate(*p->character()),
                              current_->world->allow_renewables());
         sim::discipline_acts(*current_->world, *p);

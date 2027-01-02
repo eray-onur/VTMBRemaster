@@ -8,6 +8,7 @@ add_library(openbl_game
     glass_fracture.cpp
     glass_sounds.cpp
     lasting_blood.cpp
+    celerity_feel.cpp
     dust_motes.cpp
     break_shards.cpp
     shells.cpp

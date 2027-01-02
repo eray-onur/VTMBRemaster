@@ -585,7 +585,46 @@ std::string_view aura_mood(NpcState state, bool hates_player, bool frenzied, boo
 float celerity_rate(const Character& character) {
     static constexpr float kWorld[6] = {1.0f, 0.84f, 0.73f, 0.62f, 0.51f, 0.40f};
     const int level = std::clamp(character.current("Active_Celerity"), 0, 5);
-    return 1.0f / kWorld[level];
+    const float lag = character.celerity_lag;
+    return lag == 0.0f ? 1.0f / kWorld[level] : std::exp(lag) / kWorld[level];
+}
+
+float celerity_wait(const Character& character, float seconds) {
+    const float lag = character.celerity_lag, speed = character.celerity_lag_speed;
+    if (lag == 0.0f || speed <= 0.0f || seconds <= 0.0f) {
+        return seconds / celerity_rate(character);
+    }
+    // While it eases, e^(speed t) of the pace it has now; then its level's.
+    const float eased = std::min(std::abs(lag) / speed, seconds), way = lag > 0 ? speed : -speed;
+    const float now = 1.0f / celerity_rate(character);
+    return now * (std::exp(way * eased) - 1.0f) / way + (seconds - eased) * now * std::exp(lag);
+}
+
+void ease_celerity(Character& character, double seconds) {
+    const int level = std::clamp(character.current("Active_Celerity"), 0, 5);
+    const float step = character.celerity_lag_speed * static_cast<float>(std::max(seconds, 0.0));
+    character.celerity_lag = character.celerity_lag > 0 ? std::max(character.celerity_lag - step, 0.0f)
+                                                        : std::min(character.celerity_lag + step, 0.0f);
+    if (character.celerity_seen >= 0 && character.celerity_seen != level) {
+        // From the pace it had: celerity_rate's as it was, over what it is to be.
+        static constexpr float kWorld[6] = {1.0f, 0.84f, 0.73f, 0.62f, 0.51f, 0.40f};
+        character.celerity_lag += std::log(kWorld[level] / kWorld[character.celerity_seen]);
+        character.celerity_lag_speed = std::abs(character.celerity_lag) / kCelerityEase;
+    }
+    character.celerity_seen = level;
+}
+
+float celerity_ending(const Character& character, bool allow_renewables) {
+    const auto it = character.discipline_time.find("Active_Celerity");
+    if (it == character.discipline_time.end() || it->second.remaining <= 0 || it->second.remaining >= 1.0) {
+        return 0.0f;
+    }
+    const formats::StatDef* def = discipline_def(character.rules(), "Celerity");
+    if (allow_renewables && def && flag(*def, "Is_Renewable") && character.current("BloodPool") >= 1) {
+        return 0.0f;
+    }
+    const float t = 1.0f - static_cast<float>(it->second.remaining);
+    return t * 0.5f * (1.0f - std::cos(t * 3.0f * 6.2831853f));
 }
 
 MotionTrail motion_trail(const Character& character, float movement_multiplier, bool player) {

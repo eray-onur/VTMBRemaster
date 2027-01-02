@@ -113,6 +113,21 @@ std::vector<DisciplineParticle> discipline_particles(const Character& character,
 // 1 / rate.
 float celerity_rate(const Character& character);
 
+// OpenBL's (docs/scripting/disciplines.md#celeritys-feel): the world winds
+// down to its slowed pace, and up again, over kCelerityEase of the player's
+// seconds; celerity_rate is that pace throughout, so the player is as quick
+// as ever in their own time. Once a step, `seconds` of the player's, for the
+// player's character alone: for others it changes at once.
+inline constexpr float kCelerityEase = 0.25f;
+void ease_celerity(Character& character, double seconds);
+// How many seconds of the world's go by in `seconds` of the player's from
+// now: over celerity_rate, the easing under way counted in, for a wait set
+// once (the next shot).
+float celerity_wait(const Character& character, float seconds);
+// And its last second: 0 to 1, three swells as the world tries to catch up;
+// 0 before, and when it will renew itself.
+float celerity_ending(const Character& character, bool allow_renewables);
+
 // The see-through copies drawn behind a character that moves
 // (m_nMotionTrail, +0x1484; docs/scripting/disciplines.md#the-trail-of-copies):
 // how many, and how long before one another. Its level is its

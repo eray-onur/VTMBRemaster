@@ -793,8 +793,11 @@ void SoundPlayer::update(const sim::World* world, const Listener& listener, bool
     }
     {
         const sim::Player* p = world->player();
-        const float rate = p && p->character() ? sim::celerity_rate(*p->character()) : 1.0f;
-        slowed_by_ += (rate - slowed_by_) * std::min(dt / 0.15f, 1.0f); // The world winds down, and up again.
+        float rate = p && p->character() ? sim::celerity_rate(*p->character()) : 1.0f;
+        if (rate > 1.0f) { // In its last second the world swells back towards its own pace.
+            rate = 1.0f + (rate - 1.0f) * (1.0f - 0.7f * sim::celerity_ending(*p->character(), world->allow_renewables()));
+        }
+        slowed_by_ += (rate - slowed_by_) * std::min(dt / 0.08f, 1.0f);
         if (std::abs(rate - slowed_by_) < 0.002f) {
             slowed_by_ = rate;
         }

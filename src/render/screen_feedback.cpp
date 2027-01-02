@@ -30,8 +30,10 @@ struct ScreenFeedback::TrailConstants {
     glm::vec4 who{0, 0, 0, 0};
     float depth_to_z[2] = {0, 0};
     float projection[2] = {1, 1};
+    float projected[2] = {1, 1};
     float keep = 0;
     float start = 0;
+    float gain = 1;
 };
 
 ScreenFeedback::ScreenFeedback(rhi::Device& device) : device_(device) {
@@ -142,8 +144,8 @@ void ScreenFeedback::trails(rhi::CommandList& cmd, const glm::mat4& projection, 
         combine(cmd, 0.0f, 0.0f);
         return;
     }
-    // Another effect's frame, or another field of view: none to go on from.
-    const bool known = trailing_ && !fresh_ && trail_projection_ == projection;
+    // Another effect's frame: none to go on from.
+    const bool known = trailing_ && !fresh_;
     const std::size_t next = 1 - current_;
     const rhi::Texture& frame = scene_->texture();
     const rhi::Texture& previous = combined_[current_]->texture();
@@ -161,8 +163,9 @@ void ScreenFeedback::trails(rhi::CommandList& cmd, const glm::mat4& projection, 
     pc.depth_to_z[1] = projection[3][2];
     pc.projection[0] = projection[0][0];
     pc.projection[1] = projection[1][1];
+    pc.projected[0] = trail_projection_[0][0];
+    pc.projected[1] = trail_projection_[1][1];
     pc.keep = known ? std::exp(-std::max(t.seconds, 0.0f) / std::max(t.lasts, 1e-3f)) : 0.0f;
-    pc.start = t.start;
     const float black[4] = {0, 0, 0, 1};
     cmd.begin_render_target(*combined_[next], black);
     cmd.set_pipeline(*trail_pipeline_);
@@ -193,6 +196,37 @@ void ScreenFeedback::trails(rhi::CommandList& cmd, const glm::mat4& projection, 
             }
         }
         pc.who = glm::vec4(glm::vec3(trail_view_ * glm::vec4(m.centre, 1.0f)), m.radius);
+        pc.start = m.start;
+        pc.gain = m.gain;
+        cmd.push_constants(&pc, sizeof(pc));
+        cmd.draw_indexed(6);
+    }
+    for (const Wake& k : t.wakes) {
+        const glm::vec3 head = view * glm::vec4(k.head, 1.0f), tail = view * glm::vec4(k.tail, 1.0f);
+        const float nearest = std::min(-head.z, -tail.z) - k.radius;
+        if (std::max(-head.z, -tail.z) < 4.0f) {
+            continue;
+        }
+        pc.rect = {0, 0, 1, 1};
+        if (nearest > 4.0f) { // Else it passes the eye: anywhere on the screen.
+            glm::vec2 low(1e9f), high(-1e9f);
+            for (const glm::vec3& c : {head, tail}) {
+                const glm::vec2 at = glm::vec2(c.x * projection[0][0], c.y * projection[1][1]) / -c.z;
+                const glm::vec2 r = glm::vec2(std::abs(projection[0][0]), std::abs(projection[1][1])) * k.radius * 1.5f / (-c.z - k.radius);
+                low = glm::min(low, at - r);
+                high = glm::max(high, at + r);
+            }
+            pc.rect = glm::clamp(glm::vec4(low, high) * 0.5f + 0.5f, 0.0f, 1.0f);
+            if (pc.rect.x >= pc.rect.z || pc.rect.y >= pc.rect.w) {
+                continue;
+            }
+        }
+        pc.who = glm::vec4(head, -k.radius);
+        pc.before[0] = glm::vec4(tail, 0.0f);
+        // (Along the wake the rings are measured from where the bullet started.)
+        const glm::vec3 back = glm::normalize(tail - head);
+        pc.before[1].x = glm::dot(head, back) + k.flown;
+        pc.gain = k.strength;
         cmd.push_constants(&pc, sizeof(pc));
         cmd.draw_indexed(6);
     }

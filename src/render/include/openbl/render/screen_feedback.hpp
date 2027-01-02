@@ -47,12 +47,21 @@ public:
     struct Mover {
         glm::vec3 centre{}; // In the world, now.
         float radius = 0;   // Of the ball all of them fits in, where they were a frame ago too.
+        float start = 0;    // How strong a trail of theirs begins, 0..1,
+        float gain = 1;     // and how much brighter than they are.
+    };
+    // The air behind a slowed bullet: it bends what is behind it.
+    struct Wake {
+        glm::vec3 head{}, tail{}; // In the world.
+        float flown = 0;          // Units the bullet has come, for the rings to stand still.
+        float radius = 0;         // At its end.
+        float strength = 1;
     };
     struct Trails {
         float seconds = 0; // Since the last frame; none (paused): the trails hold.
         float lasts = 0;   // Seconds in which one fades to a third (1/e).
-        float start = 0;   // How strong one begins, 0..1.
         std::vector<Mover> movers;
+        std::vector<Wake> wakes;
     };
     void trails(rhi::CommandList& cmd, const glm::mat4& projection, const glm::mat4& view, const Trails& t);
     // The mid-pass copy (docs/RENDERING.md#refract): the scene as drawn so

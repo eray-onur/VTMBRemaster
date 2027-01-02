@@ -37,6 +37,11 @@ struct RainFrame {
     // sum over the time, not the wind now times the time.
     std::array<float, 2> drift{};
     std::vector<RainLight> lights;          // At most kMaxLights.
+    // Under the player's Celerity (docs/scripting/disciplines.md#celeritys-feel):
+    // how much faster than the rain the one who sees it is, and where their
+    // feet were, with the seconds since: no drop has come through them.
+    float slowed = 1;
+    std::vector<std::array<float, 4>> passed; // At most kMaxPassed.
     // game::RainCover::Grid's: the columns' corner cell and their halves.
     std::array<std::int32_t, 2> corner{};
     std::span<const std::uint32_t> halves;
@@ -45,7 +50,7 @@ struct RainFrame {
 
 class RainRenderer {
 public:
-    static constexpr std::size_t kMaxLights = 8;
+    static constexpr std::size_t kMaxLights = 8, kMaxPassed = 8;
     static constexpr std::uint32_t kMaxDrops = 16000;
     static constexpr std::uint32_t kSplashes = 2500;
     static constexpr std::uint32_t kCurtainQuads = 3 * 64;

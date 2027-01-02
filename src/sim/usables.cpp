@@ -210,8 +210,7 @@ private:
     }
     void begin_picking(World& world, Player& player) {
         const Character& c = *player.character();
-        const float rate = std::max(celerity_rate(c), 0.01f);
-        const double seconds = std::max(0.0, (5.0 - 0.25 * c.trait("Intrusion").value_or(0)) / rate);
+        const double seconds = celerity_wait(c, std::max(5.0f - 0.25f * static_cast<float>(c.trait("Intrusion").value_or(0)), 0.0f));
         picking_ = Picking{world.time(), world.time() + seconds};
         world.set_lockpicking(id());
         fire_output(world, "OnSkillAttemptBegin", player.id());

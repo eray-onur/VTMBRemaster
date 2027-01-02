@@ -84,6 +84,7 @@ add_executable(openbl_tests
     ${PROJECT_SOURCE_DIR}/src/render/water_sight.cpp
     test_rain_cover.cpp
     test_lasting_blood.cpp
+    test_celerity.cpp
     test_dust_motes.cpp
     test_eye_glint.cpp
     test_hair_parts.cpp

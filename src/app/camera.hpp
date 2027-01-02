@@ -61,6 +61,10 @@ struct Camera {
     // alone, not to forward() nor to what the player aims at.
     float holy_pitch = 0.0f, holy_yaw = 0.0f;
 
+    // The picture's tangents of half its angles times this (OpenBL's:
+    // game::CelerityFeel::widen); nothing but the picture is wider.
+    float widen = 1.0f;
+
     glm::vec3 forward() const;
     // The view drawn: from render_from when set.
     glm::mat4 view() const;

@@ -97,6 +97,7 @@
 #include "openbl/render/water_sight.hpp"
 #include "openbl/render/water_sight_renderer.hpp"
 #include "openbl/game/lasting_blood.hpp"
+#include "openbl/game/celerity_feel.hpp"
 #include "openbl/game/dust_motes.hpp"
 #include "openbl/sim/breakable_surf.hpp"
 #include "openbl/sim/area.hpp"
@@ -2527,6 +2528,8 @@ public:
             camera.shake = glm::vec3(0.0f);
             camera.shake_roll = 0.0f;
             camera.punch_pitch = camera.punch_yaw = 0.0f;
+            camera.widen = 1.0f;
+            celerity_feel_.clear();
             punch_.reset();
             blow_feel_.reset();
             return;
@@ -2850,6 +2853,14 @@ public:
         const float swing_dt = game::kMeleeWeight ? blow_feel_.step(dt) : dt;
         player_clock_ += swing_dt;
         guard_clock_ += dt; // (A guard is as quick as ever.)
+        {
+            // What Celerity feels like (OpenBL's: docs/scripting/disciplines.md#celeritys-feel).
+            const sim::Character* c = player.character();
+            const bool original = options_ && options_->original_look;
+            celerity_feel_.update(dt, c ? dt / sim::celerity_rate(*c) : dt,
+                                  c ? std::clamp(c->current("Active_Celerity"), 0, 5) : 0, player.feet());
+            camera.widen = original ? 1.0f : celerity_feel_.widen();
+        }
         // The item in hand, for the scripts' HasWeaponEquipped: the readied
         // gun, the fists or melee weapon readied, else unarmed (holstered).
         player.set_active_weapon(gun_ready_ ? readied_gun_ : fists_ ? wielded_ : std::string("item_w_unarmed"));
@@ -4305,15 +4316,20 @@ public:
         trail_clock_ = scene_time;
         record_.trails.reset();
         const sim::Player* player = simulation_ ? simulation_->player() : nullptr;
-        if (level <= 0 || !player || (options_ && options_->original_look)) { // (The original's blur then.)
+        // Without the player's own Celerity, only those who are fast themselves.
+        if ((level <= 0 && fast_npcs_.empty()) || !walking_ || !player ||
+            (options_ && options_->original_look)) { // (The original's blur then.)
             trail_places_.clear();
             return;
         }
         render::ScreenFeedback::Trails& t = record_.trails.emplace();
         const float x = static_cast<float>(std::clamp(level, 1, 5));
         t.seconds = seconds;
-        t.lasts = 0.05f + 0.03f * x;
-        t.start = 0.35f + 0.08f * x;
+        t.lasts = level > 0 ? 0.05f + 0.03f * x : 0.22f;
+        // In its last second they waver with the world (sim::celerity_ending).
+        const float ending =
+            player->character() ? sim::celerity_ending(*player->character(), simulation_->allow_renewables()) : 0.0f;
+        const float start = (0.35f + 0.08f * x) * (1.0f - 0.8f * ending);
         constexpr float kMiddle = 36.0f, kReach = 64.0f, kFar = 2000.0f, kStill = 0.15f;
         constexpr std::size_t kMost = 24;
         const auto moving = [&](sim::EntityId id, const formats::Vec3& at) {
@@ -4325,10 +4341,10 @@ public:
             }
             return scene_time < p.until;
         };
-        const auto add = [&](const formats::Vec3& at) {
-            t.movers.push_back({glm::vec3(at[0], at[1], at[2] + kMiddle), kReach});
+        const auto add = [&](const formats::Vec3& at, bool fast = false) {
+            t.movers.push_back({glm::vec3(at[0], at[1], at[2] + kMiddle), kReach, fast ? 0.95f : start, fast ? 1.5f : 1.0f});
         };
-        if (third_person_.body_visible() && (moving(player->id(), player->feet()) || fighter_.current())) {
+        if (level > 0 && third_person_.body_visible() && (moving(player->id(), player->feet()) || fighter_.current())) {
             add(player->feet());
         }
         const formats::Vec3 eye = player->feet();
@@ -4337,15 +4353,30 @@ public:
             if (t.movers.size() >= kMost) {
                 break;
             }
-            if (!e || e->removed() || e->hidden()) {
+            const bool fast = fast_npcs_.contains(id);
+            if (!e || e->removed() || e->hidden() || (level <= 0 && !fast)) {
                 continue;
             }
             const formats::Vec3 at = e->position();
             const bool moved = moving(id, at);
             if ((moved || npc_combat_.fighting(id)) &&
                 std::hypot(at[0] - eye[0], at[1] - eye[1], at[2] - eye[2]) < kFar) {
-                add(at);
+                add(at, fast);
             }
+        }
+        // The air behind the bullets slow enough to see (from level 3).
+        if (level < 3) {
+            return;
+        }
+        for (const game::NpcCombat::Bullet& b : npc_combat_.bullets()) {
+            constexpr float kLong = 150.0f, kWide = 5.5f;
+            const float back = std::min(b.flown, kLong);
+            if (back < 8.0f || t.wakes.size() >= 16) {
+                continue;
+            }
+            const glm::vec3 head(b.position[0], b.position[1], b.position[2]);
+            const glm::vec3 along(b.direction[0], b.direction[1], b.direction[2]);
+            t.wakes.push_back({head, head - along * back, b.flown, kWide * std::sqrt(back / kLong), 1.0f});
         }
     }
 
@@ -4401,6 +4432,7 @@ public:
         record_.wet_characters = options_ && options_->wet_characters;
         record_.floor_reflections = options_ && options_->floor_reflections;
         record_.dust = options_ && options_->dust_in_light;
+        record_.stirring = celerity_feel_;
         record_.smooth_lighting = options_ && options_->smooth_lighting;
         record_.surface_detail = options_ && options_->surface_detail;
         record_.soft_particles = options_ && options_->soft_particles;
@@ -5135,6 +5167,7 @@ public:
         // Forced_BloodShield, or Fx_Bloodshield alone (sim::blood_shield_look).
         record_.shielded_npcs.clear();
         const std::vector<sim::EntityId>& npcs = simulation_->ids_of<sim::Npc>(); // Only NPCs have sheets.
+        fast_npcs_.clear();
         for (std::size_t i = 0; characters_ && i < npcs.size(); ++i) {
             const sim::EntityId id = npcs[i];
             const sim::Entity* e = simulation_->entity(id);
@@ -5154,6 +5187,9 @@ public:
                     false);
             }
             characters_->set_trail(static_cast<std::int32_t>(id), copies.count, copies.interval);
+            if (copies.count > 0) {
+                fast_npcs_.insert(id);
+            }
             if (c && !sim::dead(*c) && sim::blood_shield_look(*c)) {
                 record_.shielded_npcs.push_back({static_cast<std::int32_t>(id), simulation_->struck_flash(id) == Flash::BloodShield});
             }
@@ -5480,7 +5516,7 @@ public:
         // docs/PARTICLES.md#refracting) need the frame's copy too; whether
         // there are any is known once a view is drawn, so the frame after.
         if (r.trail > 0 || r.hidden > 0.0f || r.shielded || r.insight > 0.0f || !r.shielded_npcs.empty() ||
-            particles_refracting_ || r.red || r.crossfade > 0.0f) {
+            particles_refracting_ || r.red || r.crossfade > 0.0f || r.trails) {
             if (!feedback_) {
                 feedback_ = std::make_unique<render::ScreenFeedback>(device_);
             }
@@ -5570,10 +5606,10 @@ public:
                 // that moves smears, the player's own body too. *OpenBL's:*
                 // what lies behind the one looked at goes soft by as much.
                 feedback_->focus(cmd, r.projection, r.insight_to, 0.004f * r.insight);
-            } else if (r.trail == 0) {
-                feedback_->combine(cmd, 0.0f, 0.0f); // Only shielded NPCs or the red: the view as it is.
             } else if (r.trails) {
                 feedback_->trails(cmd, r.projection, r.view, *r.trails);
+            } else if (r.trail == 0) {
+                feedback_->combine(cmd, 0.0f, 0.0f); // Only shielded NPCs or the red: the view as it is.
             } else {
                 const float x = static_cast<float>(std::clamp(r.trail - 1, 0, 4)) * 0.125f;
                 feedback_->combine(cmd, (0.005f + 0.025f * x) * 0.5f, (0.5f + 0.2f * x) * 0.3f);
@@ -6528,6 +6564,7 @@ private:
         bool wet_characters = false;  // The options' Wet Characters (OpenBL's).
         bool floor_reflections = false; // The options' Floor reflections (OpenBL's).
         bool dust = false;              // The options' Dust in the light (OpenBL's).
+        game::CelerityFeel stirring;    // The player's way through it, under Celerity.
         bool smooth_lighting = false; // The options' Smooth Lighting (OpenBL's).
         bool surface_detail = false;  // The options' Surface Detail (OpenBL's).
         bool soft_particles = false;  // The options' Soft Particles (OpenBL's).
@@ -6547,6 +6584,8 @@ private:
             glm::vec3 velocity{0.0f}; // The camera's.
             std::array<float, 2> wind{};
             std::array<float, 2> drift{}; // render::RainFrame::drift.
+            float slowed = 1; // RainFrame's, as are those passed.
+            std::vector<std::array<float, 4>> passed;
             std::shared_ptr<const game::RainCover::Grid> grid;
         } rain;
         // Bach's holy light blinds the player: its rays as they stand, drawn
@@ -6599,6 +6638,8 @@ private:
         float until = -1; // Counts as moving till then.
     };
     std::map<sim::EntityId, TrailPlace> trail_places_; // While Celerity's trails are on.
+    std::set<sim::EntityId> fast_npcs_; // Those with a motion trail of their own this frame.
+    game::CelerityFeel celerity_feel_;
     float trail_clock_ = 0;
     std::unique_ptr<render::ScreenFeedback> feedback_; // Celerity's motion blur, Obfuscate's overlay.
     // Bloom (OpenBL's; docs/RENDERING.md#bloom): made when first drawn.
@@ -7054,6 +7095,11 @@ private:
                 const auto landed = footsteps_.step(static_cast<std::uint32_t>(walker), player->feet(), player->body_yaw(),
                                                     player->stepped_left(), force, world);
                 ++player_landings_[static_cast<std::size_t>(landed)];
+                if (landed == game::WetFootsteps::Landed::Dry) {
+                    if (const auto ground = ground_underfoot(player->feet(), walker)) {
+                        celerity_feel_.kick_up(ground->point, world.light(ground->point), melee_rng_); // (Only under it.)
+                    }
+                }
                 // In a puddle the step sounds of water too (in water it
                 // already does), for the ear alone: no one hears more of it.
                 if (landed == game::WetFootsteps::Landed::Puddle) {
@@ -7124,6 +7170,21 @@ private:
             const float shade = 0.2f + 0.7f * d.light;
             record_.splashes.push_back({{p.x, p.y, p.z}, {r.x, r.y, r.z}, {u.x, u.y, u.z},
                                         {shade * 0.94f, shade * 0.98f, shade, 0.6f}, render::FootstepQuad::Shape::Drop});
+        }
+        for (const game::CelerityFeel::Grain& g : celerity_feel_.grains()) {
+            const glm::vec3 p(g.position[0], g.position[1], g.position[2]);
+            const glm::vec3 to = eye - p;
+            const float far = glm::length(to);
+            if (far < 6.0f) {
+                continue;
+            }
+            const glm::vec3 r = glm::normalize(glm::cross(glm::vec3(0, 0, 1), to) + glm::vec3(1e-4f, 0, 0));
+            const glm::vec3 u = glm::cross(to / far, r);
+            const float t = g.age / g.life, left = 1.0f - t, shade = 0.1f + 0.8f * g.light;
+            const float size = g.size * (1.0f + (g.puff ? 2.5f : 0.5f) * t);
+            record_.splashes.push_back({{p.x, p.y, p.z}, {r.x * size, r.y * size, r.z * size}, {u.x * size, u.y * size, u.z * size},
+                                        {shade, shade * 0.95f, shade * 0.84f, (g.puff ? 0.22f * left : 0.8f) * left},
+                                        render::FootstepQuad::Shape::Drop});
         }
     }
     // Enhanced rain's frame (OpenBL's; docs/RENDERING.md#enhanced-rain),
@@ -7308,6 +7369,17 @@ private:
         ground_wet_ = wet;
         record_.rain.time = time;
         record_.rain.velocity = rain_velocity_;
+        // Under Celerity the rain hangs, and a runner leaves a hole in it
+        // (OpenBL's: docs/scripting/disciplines.md#celeritys-feel).
+        if (const sim::Player* p = simulation_->player(); p && p->character() && walking_) {
+            record_.rain.slowed = sim::celerity_rate(*p->character());
+            for (const game::CelerityFeel::Step& s : celerity_feel_.steps()) {
+                if (s.age > 0.3f || record_.rain.passed.size() == render::RainRenderer::kMaxPassed) {
+                    break;
+                }
+                record_.rain.passed.push_back({s.at[0], s.at[1], s.at[2], s.age});
+            }
+        }
         // A light wind, gusting slowly (OpenBL's): 45 + 30 sin(0.13 t)
         // across x, 25 + 20 sin(0.07 t + 1) across y; and how far it has
         // carried the rain since the hour, its integral.
@@ -7346,6 +7418,8 @@ private:
         f.camera_velocity = {r.velocity.x, r.velocity.y, r.velocity.z};
         f.wind = r.wind;
         f.drift = r.drift;
+        f.slowed = r.slowed;
+        f.passed = r.passed;
         for (const game::ShaftLight& s : rain_lamp_picks_.lights()) {
             const formats::BspWorldLight& w = bsp_.world_lights[s.light];
             const float brightest = std::max({w.intensity[0], w.intensity[1], w.intensity[2], 1e-6f});
@@ -7468,6 +7542,11 @@ private:
         }
         if (motes.empty()) {
             return;
+        }
+        if (!record_.stirring.steps().empty()) { // Behind a player under Celerity (OpenBL's).
+            for (game::DustMote& d : motes) {
+                d.at = record_.stirring.stirred(d.at);
+            }
         }
         std::vector<render::FootstepQuad> quads;
         quads.reserve(std::min(motes.size(), render::FootstepRenderer::kMaxQuads));
@@ -8693,9 +8772,9 @@ private:
     // (The world's clock is slower by the player's Celerity.)
     void hold_npc(sim::EntityId id, float seconds) {
         const sim::Player* player = simulation_->player();
-        const float celerity = player && player->character() ? sim::celerity_rate(*player->character()) : 1.0f;
         if (id != sim::kNoEntity) {
-            npc_actions_.hold(id, seconds / celerity, fight_clock_);
+            npc_actions_.hold(id, player && player->character() ? sim::celerity_wait(*player->character(), seconds) : seconds,
+                              fight_clock_);
         }
     }
     // OpenBL's: whom an attack of the player's goes for
@@ -13685,7 +13764,7 @@ private:
             return;
         }
         if (const float seconds = game::sequence_seconds(gfs_, model, name); seconds > 0.0f) {
-            body_layer_ = BodyLayer{name, fight_clock_, seconds / (c ? sim::celerity_rate(*c) : 1.0f)};
+            body_layer_ = BodyLayer{name, fight_clock_, c ? sim::celerity_wait(*c, seconds) : seconds};
         }
     }
     // In fire mode 2 the gun's view model plays its second set: the idles,
@@ -13729,7 +13808,7 @@ private:
                 }
             }
         }
-        return seconds / (c ? sim::celerity_rate(*c) : 1.0f);
+        return c ? sim::celerity_wait(*c, seconds) : seconds;
     }
     // DefaultReload (0x10254b00), through Reload (0x10239570): with room in
     // the magazine and rounds carried, the view model's reload
@@ -14143,7 +14222,8 @@ private:
         cover_shot_until_ = fight_clock_ + cover_seconds(moves_in_cover().attack, player.character(), 1.0f);
     }
     float cover_seconds(const std::string& activity, const sim::Character* c, float rate) {
-        return game::sequence_seconds(gfs_, moves_model(), activity) / (rate * (c ? sim::celerity_rate(*c) : 1.0f));
+        const float seconds = game::sequence_seconds(gfs_, moves_model(), activity) / rate;
+        return c ? sim::celerity_wait(*c, seconds) : seconds;
     }
     // What the body plays there. The steps out and in are played at
     // kCoverRate: at their own pace, a gunman's, they take over a second.
@@ -14214,7 +14294,7 @@ private:
         // last shot's due time, so autofire keeps its beat (at most one
         // shot a frame: *OpenBL's*).
         const sim::Character* shooter = player.character();
-        const float wait = gun_rate_ / (shooter ? sim::celerity_rate(*shooter) : 1.0f);
+        const float wait = shooter ? sim::celerity_wait(*shooter, gun_rate_) : gun_rate_;
         next_shot_ = (pressed ? fight_clock_ : std::max(next_shot_, fight_clock_ - wait)) + wait;
         simulation_->note_combat();
         int& rounds = magazine(readied_gun_);
@@ -14413,7 +14493,7 @@ private:
             }
             // What every shot does, each Attack_Rate.
             if (flames_.firing() && fight_clock_ >= flame_attack_at_) {
-                flame_attack_at_ = fight_clock_ + gun_rate_ / (me ? sim::celerity_rate(*me) : 1.0f);
+                flame_attack_at_ = fight_clock_ + (me ? sim::celerity_wait(*me, gun_rate_) : gun_rate_);
                 simulation_->note_combat();
                 simulation_->make_noise(sim::NoiseType::PlayerGunshotBase, player.eye(), player.id());
                 simulation_->perception().note_player_action(sim::kObfuscateAttacking |
@@ -15844,6 +15924,23 @@ private:
                     resolve_blow_on_npc(blow);
                 } else {
                     resolve_npc_blow(*player, blow);
+                }
+            }
+            if (level >= 3 && !npc_combat_.bullets().empty()) {
+                // Slowed bullets are heard as they pass the head (OpenBL's).
+                std::vector<game::CelerityFeel::Flying> flying;
+                for (const game::NpcCombat::Bullet& b : npc_combat_.bullets()) {
+                    flying.push_back({b.number, b.position, b.direction, b.speed});
+                }
+                for (const game::CelerityFeel::Passing& p : celerity_feel_.passing(flying, player->eye())) {
+                    sim::Sound s;
+                    s.path = "weapons/melee/katana/swish_" +
+                             std::to_string(std::uniform_int_distribution<int>(1, 3)(melee_rng_)) + ".wav";
+                    s.origin = p.at;
+                    s.volume = p.volume;
+                    s.soundlevel = 75;
+                    std::cout << "celerity: a bullet passes\n";
+                    simulation_->start_sound(std::move(s));
                 }
             }
             if (npc_combat_.fighting_anyone(*simulation_)) {
@@ -21748,8 +21845,8 @@ int run(const Options& given, Display& kept, Run& state) {
                     // As long as picking a lock (CBaseVampireSkillEntity, 0x1020aea0).
                     hooks.hack_seconds = [&](int skill) {
                         const sim::Player* pl = session->world().player();
-                        const float rate = pl && pl->character() ? sim::celerity_rate(*pl->character()) : 1.0f;
-                        return std::max(0.0, (5.0 - 0.25 * skill) / std::max(rate, 0.01f));
+                        const float seconds = std::max(5.0f - 0.25f * static_cast<float>(skill), 0.0f);
+                        return static_cast<double>(pl && pl->character() ? sim::celerity_wait(*pl->character(), seconds) : seconds);
                     };
                     const bool keypad = computer && computer->classname() == "prop_keypad";
                     if (keypad) {
@@ -23066,6 +23163,7 @@ int run(const Options& given, Display& kept, Run& state) {
             if (shot_camera) {
                 camera.render_from.reset(); // The shot is drawn from the camera.
                 camera.punch_pitch = camera.punch_yaw = 0.0f; // Its own angles alone.
+                camera.widen = 1.0f;
                 // A map's shot holds until its EndShot (or a conversation's end).
                 const bool cine_holds = shot_cine && session && session->world().cinematic_shot().has_value();
                 // (A conversation's SetCamera(null) takes whatever camera

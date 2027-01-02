@@ -9,18 +9,20 @@
 // where drops splash, and a byte a column for its gloss, unread here).
 //   0: grid corner x, y (cells, as int), cells on a side, cell size (float)
 //   1: intensity, flash, time, exposure (seconds of motion a streak shows)
-//   2: wind x, y, fall speed, unused
+//   2: wind x, y, fall speed, how much faster than the rain who sees it is (Celerity)
 //   3: camera velocity xyz, lamp count
 //   4: ambient light rgb, curtains' strength
 //   5: fog colour rgb, fog mode   6: fog start, end, water z, eye z
 //   7: pixel scale (a pixel's width at view depth 1), the wind's drift x, y
-//      (how far it has carried the rain since the hour; RainFrame::drift), unused
+//      (how far it has carried the rain since the hour; RainFrame::drift),
+//      how many places the player has passed (RainFrame::passed)
 //   8..23: lamps, two each: origin xyz and reach; colour rgb.
-// All values are floats but the grid's corner and cell count.
+//   24..31: those places: the feet, and the seconds since.
+// All values are floats but the grid's corner and the counts.
 
 #include "color.hlsli"
 
-static const uint kHeader = 24;
+static const uint kHeader = 32;
 static const uint kMaxLights = 8;
 
 // The drops' box about the eye: kReach to each side, kBelow under it, kHeight in all.
@@ -143,14 +145,28 @@ VSOutput vs_drop(VSInput input) {
     fade *= smoothstep(0.0, 150.0, p.z - (eye.z - kBelow)) * (1.0 - smoothstep(kHeight - kBelow - 300.0, kHeight - kBelow, p.z - eye.z));
     const float near = length(p - eye);
     fade *= smoothstep(12.0, 40.0, near);
-    // A streak: the drop's path past the camera over the exposure, at least
-    // a few units long.
-    const float3 moved = velocity - asfloat(data[3].xyz);
-    float3 trail = moved * exposure();
-    const float len = length(trail);
-    if (len < 6.0) {
-        trail = (len > 1e-3 ? trail / len : float3(0, 0, -1)) * 6.0;
+    // None where the player's body has just been: it would have come down
+    // through it (the hole a runner leaves in the slowed rain).
+    const uint passed = min(data[7].w, 8u);
+    for (uint i = 0; i < passed; ++i) {
+        const float4 feet = asfloat(data[24 + i]);
+        const float then = p.z + speed * feet.w - feet.z; // How far over the feet it was then.
+        if (then > 0.0 && then < 74.0 + speed * 0.01 && length(p.xy - feet.xy) < 15.0) {
+            return hidden();
+        }
     }
+    // A streak: the drop's path past the camera over the exposure, at least
+    // a few units long. To one quicker than the rain it is as much shorter,
+    // till it hangs as a drop.
+    const float slowed = max(asfloat(data[2].w), 1.0);
+    const float3 moved = velocity - asfloat(data[3].xyz);
+    float3 trail = moved * (exposure() / slowed);
+    const float len = length(trail);
+    const float least = 6.0 / pow(slowed, 1.6);
+    if (len < least) {
+        trail = (len > 1e-3 ? trail / len : float3(0, 0, -1)) * least;
+    }
+    const float drop_radius = kDropRadius * (1.0 + 0.7 * (slowed - 1.0));
     const bool head = input.corner.y > 0.0;
     const float3 at = head ? p : p - trail;
     float3 across = cross(trail, eye - at);
@@ -160,17 +176,17 @@ VSOutput vs_drop(VSInput input) {
     // and shows as a dotted line.
     const float4 clip_at = mul(pc.view_projection, float4(p, 1.0));
     const float pixel = max(clip_at.w, 1.0) * asfloat(data[7].x);
-    const float half_width = max(kDropRadius, pixel);
-    const float thin = kDropRadius / half_width;
+    const float half_width = max(drop_radius, pixel);
+    const float thin = drop_radius / half_width;
     const float3 world = at + across * (input.corner.x * half_width);
     VSOutput o;
     o.position = mul(pc.view_projection, float4(world, 1.0));
     o.uv = input.corner.xy;
-    const float alpha = kDropAlpha * fade * thin * (1.0 - fog_of(clip_at.w, p.z));
+    const float alpha = min(kDropAlpha * sqrt(slowed), 1.0) * fade * thin * (1.0 - fog_of(clip_at.w, p.z));
     o.color = float4(to_gamma(rain_light(p, eye)) * alpha, 0.0);
     o.world = world;
     // How near its least width it is drawn (1 at it, 0 from twice as wide).
-    o.extra = float4(smoothstep(0.5, 1.0, pixel / kDropRadius), 0, 0, 0);
+    o.extra = float4(smoothstep(0.5, 1.0, pixel / drop_radius), 0, 0, 0);
     return o;
 }
 
