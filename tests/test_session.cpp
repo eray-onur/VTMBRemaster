@@ -767,7 +767,7 @@ TEST_CASE("Options: the keys as the Keyboard page lists them") {
     CHECK((camera + 1)->command == "swapshoulder");
     if (game::kWallCover) {
         CHECK((camera + 2)->command == "takecover");
-        CHECK((camera + 2)->key == "q");
+        CHECK((camera + 2)->key == "y");
     }
     // The defaults: m_yaw 0.022 x sensitivity 3.
     CHECK(game::degrees_per_pixel(game::Settings{}) == doctest::Approx(0.066));
@@ -847,7 +847,8 @@ TEST_CASE("Options: the key bindings, and config.cfg written and read back") {
     game::Bindings own;
     own.add_own();
     CHECK(own.command("x") == "swapshoulder");
-    CHECK(own.command("q") == (game::kWallCover ? "takecover" : ""));
+    CHECK(own.command("y") == (game::kWallCover ? "takecover" : ""));
+    CHECK(own.command("q").empty());
     // Each on its own: one cleared on purpose is left so.
     game::Bindings cover_only;
     cover_only.add_own(false, true);
@@ -2182,6 +2183,48 @@ TEST_CASE("Options: a mod's new commands come on the keys it gives them, over no
     game::Bindings again;
     again.run(text, nullptr);
     CHECK(again == b);
+}
+
+// Clan Quest Mod Upgraded binds q at each start, and Antitribu y.
+TEST_CASE("Options: cover is on Y, on Q where a mod has Y, and settings with it on Q move over") {
+    if (!game::kWallCover) {
+        return;
+    }
+    const auto root = std::filesystem::temp_directory_path() / "openbl_cover_key";
+    std::filesystem::remove_all(root);
+    const auto put = [&](const char* path, const char* text) {
+        std::filesystem::create_directories((root / path).parent_path());
+        std::ofstream(root / path) << text;
+    };
+    put("Vampire/cfg/default.cfg", "unbindall\nbind \"w\" \"+forward\"\n");
+    put("HasQ/cfg/autoexec.cfg", "bind \"q\" \"-getbehindall\"\n");
+    put("HasY/cfg/autoexec.cfg", "bind \"y\" \"cl_showpos 1\" \n");
+    formats::write_vpk(root / "Vampire" / "pack000.vpk", {});
+    const vfs::GameFileSystem plain(root), has_q(root, {"HasQ"}), has_y(root, {"HasY"});
+    using Keys = std::vector<std::string>;
+    CHECK(game::Bindings::defaults(plain).keys("takecover") == Keys{"y"});
+    CHECK(game::Bindings::defaults(has_q).keys("takecover") == Keys{"y"});
+    CHECK(game::Bindings::defaults(has_y).keys("takecover") == Keys{"q"});
+    const auto moved = [](const vfs::GameFileSystem& files, const char* saved) {
+        game::Bindings b;
+        b.run(saved, nullptr);
+        b.move_cover(files);
+        return b;
+    };
+    const auto b = moved(plain, "bind \"q\" \"takecover\"\n");
+    CHECK(b.keys("takecover") == Keys{"y"});
+    CHECK(b.command("q").empty());
+    CHECK(moved(has_y, "bind \"q\" \"takecover\"\n").keys("takecover") == Keys{"q"});
+    // The mod had taken it.
+    CHECK(moved(has_q, "bind \"q\" \"-getbehindall\"\n").keys("takecover") == Keys{"y"});
+    // The player's choices stay: another key, none, and something else on y.
+    CHECK(moved(plain, "bind \"g\" \"takecover\"\n").keys("takecover") == Keys{"g"});
+    CHECK(moved(plain, "bind \"w\" \"+forward\"\n").keys("takecover").empty());
+    const auto own = moved(plain, "bind \"q\" \"takecover\"\nbind \"y\" \"+jump\"\n");
+    CHECK(own.command("y") == "+jump");
+    CHECK(own.keys("takecover") == Keys{"q"});
+    // Marked in what is written: done once.
+    CHECK(game::config_text(b, game::Settings{}).find(game::kCoverKeyMark) != std::string::npos);
 }
 
 TEST_CASE("The load menu's list reads the beginning of a save, and the whole of one that tells less there") {

@@ -14372,7 +14372,7 @@ private:
     }
 
     // *OpenBL's:* cover at the end of a wall (game::WallCover;
-    // docs/scripting/wall_cover.md): takecover (Q) takes it with a gun
+    // docs/scripting/wall_cover.md): takecover (Y) takes it with a gun
     // readied in third person, and leaves it. Whether the player is in it
     // after this frame's keys. Nothing at all with game::kWallCover false.
     bool update_cover(sim::Player& player, const platform::Input& input, const app::Camera& camera,
@@ -19531,7 +19531,10 @@ int run(const Options& given, Display& kept, Run& state) {
                 bindings.use_cast(game::Bindings::mod_cast(*gfs));
                 // Written before the commands were there.
                 bindings.add_own(text.find("cl_tp_shoulder ") == std::string::npos,
-                                 text.find("cl_tp_cover ") == std::string::npos);
+                                 text.find("cl_tp_cover ") == std::string::npos, gfs.get());
+                if (text.find(game::kCoverKeyMark) == std::string::npos) {
+                    bindings.move_cover(*gfs); // From q to y, once.
+                }
                 // A mod's new commands on the keys it gives them, once: what
                 // the player then takes away stays so.
                 if (from != config_path || text.find(game::kModKeysMark) == std::string::npos) {

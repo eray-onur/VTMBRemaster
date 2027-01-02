@@ -95,7 +95,7 @@ Bindings Bindings::defaults(const vfs::GameFileSystem& files) {
         b.run(std::string_view(reinterpret_cast<const char*>(data->data()), data->size()), nullptr);
     }
     b.use_cast(mod_cast(files));
-    b.add_own();
+    b.add_own(true, true, &files);
     return b;
 }
 
@@ -132,13 +132,35 @@ void Bindings::use_cast(std::string_view cast) {
     }
 }
 
-void Bindings::add_own(bool shoulder, bool cover) {
+void Bindings::add_own(bool shoulder, bool cover, const vfs::GameFileSystem* files) {
     if (shoulder && command("x").empty() && keys("swapshoulder").empty()) {
         bind("x", "swapshoulder");
     }
-    if (kWallCover && cover && command("q").empty() && keys("takecover").empty()) {
-        bind("q", "takecover");
+    if (!kWallCover || !cover || !keys("takecover").empty()) {
+        return;
     }
+    Bindings started;
+    for (const char* file : {"cfg/autoexec.cfg", "cfg/user.cfg"}) {
+        if (const auto data = files ? files->read(file) : std::nullopt) {
+            started.run(std::string_view(reinterpret_cast<const char*>(data->data()), data->size()), nullptr);
+        }
+    }
+    for (const char* key : {"y", "q"}) {
+        if (command(key).empty() && started.command(key).empty()) {
+            bind(key, "takecover");
+            return;
+        }
+    }
+}
+
+void Bindings::move_cover(const vfs::GameFileSystem& files) {
+    const std::vector<std::string> now = keys("takecover");
+    if (now.size() == 1 && same(now.front(), "q")) {
+        unbind("q");
+    } else if (!now.empty() || command("q").empty()) {
+        return; // A key of the player's choice, or cleared by them.
+    }
+    add_own(false, true, &files);
 }
 
 int Bindings::add_mod_keys(const vfs::GameFileSystem& files) {
@@ -363,7 +385,7 @@ void Bindings::unbind(std::string_view key) {
 
 std::string config_text(const Bindings& bindings, const Settings& s) {
     std::string out = "// OpenBL's config.cfg: the key bindings and the options (docs/UI.md#options).\n";
-    out += std::string(kModKeysMark) + "\nunbindall\n";
+    out += std::string(kModKeysMark) + "\n" + std::string(kCoverKeyMark) + "\nunbindall\n";
     for (const auto& [k, c] : bindings.all()) {
         out += "bind \"" + k + "\" \"" + c + "\"\n";
     }

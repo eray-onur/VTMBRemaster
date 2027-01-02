@@ -68,7 +68,7 @@ A heavy thing that lies loose hides who crouches behind it, and can be pushed wh
 
 - **What counts:** a loose thing of 40 kg or more, lying still, at least 32 units wide seen from the enemy and 30 to 50 tall over the floor behind it: any taller, nobody shoots over it. There must be floor and room for the one behind it. Under 46 units tall they crouch low down behind it, from 46 up half crouched.
 - **Gunmen.** The map's own cover hints come first ([melee.md](melee.md#taking-cover)). With none to use, a gunman takes the nearest such thing within 400 units, on his side of the enemy and 256 units or more from them, that hides him and that he can shoot over; one that holds his post stays there. He goes round its corners, not through it, crouches, and rises to fire over it as at a low hint. One gunman to a thing. He leaves it when it has moved 6 units, is broken or carried off, hides him no longer, or the enemy is within 128 units.
-- **The player.** Q with a gun in third person takes the nearer of a wall's end and such a thing within 72 units: [wall_cover.md](wall_cover.md#behind-a-crate).
+- **The player.** Y with a gun in third person takes the nearer of a wall's end and such a thing within 72 units: [wall_cover.md](wall_cover.md#behind-a-crate).
 - **What is shot at it** meets it as ever: a crate the map made to break is short-lived cover (`sp_tutorial_1`'s and `sm_warehouse_1`'s have 10 health).
 - **Pushing it** is unchanged ([physics.md](physics.md#pushing)).
 

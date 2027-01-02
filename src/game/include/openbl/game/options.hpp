@@ -363,9 +363,15 @@ public:
     void bind(std::string_view key, std::string_view command);
     void unbind(std::string_view key);
     // The keys of OpenBL's own commands, that no file of the game's binds:
-    // x swaps the shoulder, and q takes cover (with game::kWallCover),
-    // unless the key or the command is bound already. Each if asked.
-    void add_own(bool shoulder = true, bool cover = true);
+    // x swaps the shoulder, and y takes cover (with game::kWallCover),
+    // unless the key or the command is bound already. Each if asked. Cover
+    // takes q where y is not free, or a mod's cfg/autoexec.cfg or user.cfg,
+    // which run at each start, bind it (`files`; null: not looked at).
+    void add_own(bool shoulder = true, bool cover = true, const vfs::GameFileSystem* files = nullptr);
+    // Settings from when cover was on q (without kCoverKeyMark): from q, or
+    // from no key because a mod has q, to add_own's. Another key stays, and
+    // so does none where q is free: the player cleared it.
+    void move_cover(const vfs::GameFileSystem& files);
     // The keys the mods' cfg/default.cfg gives to commands the game itself
     // has on no key and no Keyboard page (the Unofficial Patch's skip on p),
     // over bindings that came from the game without mods: where the command
@@ -392,6 +398,8 @@ std::string config_text(const Bindings& bindings, const Settings& settings);
 // In every config.cfg written since 2027-01-01: the mods' keys are in it
 // (Bindings::add_mod_keys) but for those the player took away.
 inline constexpr std::string_view kModKeysMark = "// The mods' own keys are in.";
+// In every one written since cover moved from q to y (Bindings::move_cover).
+inline constexpr std::string_view kCoverKeyMark = "// Take Cover has its new key.";
 
 // The Keyboard tab's rows: scripts/kb_act.lst's actions, in order, and
 // after togglecamera OpenBL's own swapshoulder and takecover, each
