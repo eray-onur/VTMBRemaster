@@ -16,8 +16,10 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <memory>
+#include <thread>
 #include <vector>
 
 using namespace openbl;
@@ -231,4 +233,63 @@ TEST_CASE("Hungry hearts integration: only with next to no blood, the nearest li
     for (const auto& [id, s] : w.sounds()) {
         CHECK(s.path != game::HungryHearts::kFile);
     }
+}
+
+TEST_CASE("Slowed sounds: under Celerity the world's sounds are lower and duller, the player's own and the music are not") {
+    // No slower than the world itself at any level, so none is cut off by
+    // the world's clock, and words can still be made out at the fifth.
+    CHECK(game::slowed(1.0f).pitch == 1.0f);
+    CHECK(game::slowed(1.0f).muffle == 0.0f);
+    float last = 1.0f;
+    for (const float world : {0.84f, 0.73f, 0.62f, 0.51f, 0.40f}) {
+        const game::Slowed s = game::slowed(1.0f / world);
+        CHECK(s.pitch >= world);
+        CHECK(s.pitch < last);
+        last = s.pitch;
+    }
+    CHECK(last == doctest::Approx(0.577f).epsilon(0.01));
+    CHECK(audio::Mixer::muffle_cutoff(game::slowed(2.5f).muffle) > 5000.0f);
+
+    auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem gfs(*dir);
+    game::Session session(gfs, {});
+    session.start("la_hospital_1");
+    sim::World& w = session.world();
+    REQUIRE(w.player());
+    sim::Character* c = w.player()->character();
+    REQUIRE(c);
+    const auto there = w.find("poor_sap_1");
+    REQUIRE_FALSE(there.empty());
+    // How far into its file a sound gets in a second, once all is eased.
+    const auto pace = [&](int celerity, bool own) {
+        c->set("Active_Celerity", celerity);
+        audio::Mixer mixer(false);
+        game::SoundPlayer player(mixer, gfs);
+        player.set_distance_effects(false);
+        const sim::SoundId id =
+            w.play_sound(own ? w.player()->id() : there.front(), "Environmental/Fire/Fire Loop.wav", 1.0f, 75);
+        const game::Listener ear{w.player()->eye(), {1, 0, 0}, {0, 1, 0}};
+        std::vector<float> b(882);
+        float from = 0;
+        for (int i = 0; i < 300; ++i) {
+            player.update(&w, ear, false, 0.01f);
+            mixer.render(b.data(), 441);
+            if (!player.position(id)) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(5)); // Decoding.
+            }
+            if (i == 199) {
+                REQUIRE(player.position(id));
+                from = *player.position(id);
+            }
+        }
+        const float to = player.position(id).value_or(0.0f);
+        w.stop_sound(id);
+        return to - from;
+    };
+    CHECK(pace(0, false) == doctest::Approx(1.0f).epsilon(0.02));
+    CHECK(pace(5, false) == doctest::Approx(0.577f).epsilon(0.02));
+    CHECK(pace(5, true) == doctest::Approx(1.0f).epsilon(0.02));
 }

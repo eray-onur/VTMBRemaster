@@ -4285,6 +4285,58 @@ public:
         lap("draw: npcs");
     }
 
+    // Celerity's trails (docs/scripting/disciplines.md#celerity-trails):
+    // whoever moves near enough to be seen doing it, the player's body where
+    // it is drawn, and those in a fight, whose arms do.
+    void find_trail_movers(int level, float scene_time) {
+        const float seconds = std::clamp(scene_time - trail_clock_, 0.0f, 0.25f);
+        trail_clock_ = scene_time;
+        record_.trails.reset();
+        const sim::Player* player = simulation_ ? simulation_->player() : nullptr;
+        if (level <= 0 || !player || (options_ && options_->original_look)) { // (The original's blur then.)
+            trail_places_.clear();
+            return;
+        }
+        render::ScreenFeedback::Trails& t = record_.trails.emplace();
+        const float x = static_cast<float>(std::clamp(level, 1, 5));
+        t.seconds = seconds;
+        t.lasts = 0.05f + 0.03f * x;
+        t.start = 0.35f + 0.08f * x;
+        constexpr float kMiddle = 36.0f, kReach = 64.0f, kFar = 2000.0f, kStill = 0.15f;
+        constexpr std::size_t kMost = 24;
+        const auto moving = [&](sim::EntityId id, const formats::Vec3& at) {
+            auto [it, fresh] = trail_places_.try_emplace(id, TrailPlace{at, -1.0f});
+            TrailPlace& p = it->second;
+            if (!fresh && std::hypot(at[0] - p.at[0], at[1] - p.at[1], at[2] - p.at[2]) > 0.02f) {
+                p.at = at;
+                p.until = scene_time + kStill; // (The world moves in steps.)
+            }
+            return scene_time < p.until;
+        };
+        const auto add = [&](const formats::Vec3& at) {
+            t.movers.push_back({glm::vec3(at[0], at[1], at[2] + kMiddle), kReach});
+        };
+        if (third_person_.body_visible() && (moving(player->id(), player->feet()) || fighter_.current())) {
+            add(player->feet());
+        }
+        const formats::Vec3 eye = player->feet();
+        for (const sim::EntityId id : simulation_->ids_of<sim::Npc>()) {
+            const sim::Entity* e = simulation_->entity(id);
+            if (t.movers.size() >= kMost) {
+                break;
+            }
+            if (!e || e->removed() || e->hidden()) {
+                continue;
+            }
+            const formats::Vec3 at = e->position();
+            const bool moved = moving(id, at);
+            if ((moved || npc_combat_.fighting(id)) &&
+                std::hypot(at[0] - eye[0], at[1] - eye[1], at[2] - eye[2]) < kFar) {
+                add(at);
+            }
+        }
+    }
+
     void update(const glm::mat4& projection, const glm::mat4& view, const app::Camera& camera,
                 float scene_time) override {
         const float time = frame_time_;
@@ -5175,6 +5227,7 @@ public:
         record_.time = time;
         record_.panel = panel_;
         record_.trail = trail;
+        find_trail_movers(trail, scene_time);
         record_.hidden = hidden;
         record_.insight = sheet ? insight_.amount() : 0.0f;
         if (const sim::Entity* seen = insight_.target() ? simulation_->entity(*insight_.target()) : nullptr) {
@@ -5421,7 +5474,7 @@ public:
             }
             const float black[4] = {0, 0, 0, 1};
             const bool sampled = r.occlusion || main.shafts || main.wet > 0.0f || main.floors || main.soft || main.glass ||
-                                 r.insight > 0.0f;
+                                 r.insight > 0.0f || r.trails;
             const rhi::RenderTarget& scene = feedback_->scene(sampled, r.tone_mapping);
             main.depth_target = sampled ? &scene : nullptr;
             if (r.crossfade > 0.0f) {
@@ -5507,6 +5560,8 @@ public:
                 feedback_->focus(cmd, r.projection, r.insight_to, 0.004f * r.insight);
             } else if (r.trail == 0) {
                 feedback_->combine(cmd, 0.0f, 0.0f); // Only shielded NPCs or the red: the view as it is.
+            } else if (r.trails) {
+                feedback_->trails(cmd, r.projection, r.view, *r.trails);
             } else {
                 const float x = static_cast<float>(std::clamp(r.trail - 1, 0, 4)) * 0.125f;
                 feedback_->combine(cmd, (0.005f + 0.025f * x) * 0.5f, (0.5f + 0.2f * x) * 0.3f);
@@ -6422,6 +6477,7 @@ private:
         // The screen's overlays, and the bodies drawn refracting what is
         // behind them (Celerity, Obfuscate, Blood Shield, Fortitude).
         int trail = 0;
+        std::optional<render::ScreenFeedback::Trails> trails; // OpenBL's, in place of the original's blur.
         float hidden = 0;
         float insight = 0; // Auspex's focus: game::InsightFocus::amount().
         float insight_to = 0; // How far off it leaves the view sharp.
@@ -6526,6 +6582,12 @@ private:
     // The prop entities character shadows fall on, for the frame being recorded (draw_view).
     std::optional<std::vector<render::MovingShadowReceiver>> frame_moving_receivers_;
     rhi::Device& device_;
+    struct TrailPlace {
+        formats::Vec3 at{};
+        float until = -1; // Counts as moving till then.
+    };
+    std::map<sim::EntityId, TrailPlace> trail_places_; // While Celerity's trails are on.
+    float trail_clock_ = 0;
     std::unique_ptr<render::ScreenFeedback> feedback_; // Celerity's motion blur, Obfuscate's overlay.
     // Bloom (OpenBL's; docs/RENDERING.md#bloom): made when first drawn.
     std::unique_ptr<render::Bloom> bloom_;

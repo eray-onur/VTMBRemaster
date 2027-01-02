@@ -15,6 +15,7 @@
 #include <map>
 #include <memory>
 #include <utility>
+#include <vector>
 
 namespace openbl::render {
 
@@ -40,6 +41,20 @@ public:
     // beyond (Auspex's focus, OpenBL's: docs/scripting/disciplines.md#auspex-focus).
     // The scene needs sampled depth; without it the view is as it is.
     void focus(rhi::CommandList& cmd, const glm::mat4& projection, float distance, float radius);
+    // In place of combine(): the view, sharp, with trails behind those who
+    // move (Celerity's, OpenBL's: docs/scripting/disciplines.md#celerity-trails).
+    // The scene needs sampled depth; without it the view is as it is.
+    struct Mover {
+        glm::vec3 centre{}; // In the world, now.
+        float radius = 0;   // Of the ball all of them fits in, where they were a frame ago too.
+    };
+    struct Trails {
+        float seconds = 0; // Since the last frame; none (paused): the trails hold.
+        float lasts = 0;   // Seconds in which one fades to a third (1/e).
+        float start = 0;   // How strong one begins, 0..1.
+        std::vector<Mover> movers;
+    };
+    void trails(rhi::CommandList& cmd, const glm::mat4& projection, const glm::mat4& view, const Trails& t);
     // The mid-pass copy (docs/RENDERING.md#refract): the scene as drawn so
     // far, copied to a second target, for what refracts it to sample
     // (CharacterRenderer::draw_refraction,
@@ -61,6 +76,7 @@ public:
 
 private:
     struct PushConstants;
+    struct TrailConstants;
     void draw(rhi::CommandList& cmd, const rhi::Texture& frame, const rhi::Texture& previous, const rhi::Texture& mask,
               const PushConstants& pc);
     void draw(rhi::CommandList& cmd, const rhi::Texture& frame, const rhi::Texture& previous, const rhi::Texture& mask,
@@ -79,6 +95,11 @@ private:
     bool scene_sampled_depth_ = false;
     bool scene_float_ = false;
     bool fresh_ = true;
+    // Celerity's trails: the combined frames are float ones then, for the
+    // distances in their alpha.
+    std::unique_ptr<rhi::Pipeline> trail_pipeline_;
+    bool trailing_ = false; // The last combined frame has them.
+    glm::mat4 trail_projection_{1.0f}, trail_view_{1.0f};
     std::map<std::array<const rhi::Texture*, 3>, std::unique_ptr<rhi::BindGroup>> groups_;
 };
 

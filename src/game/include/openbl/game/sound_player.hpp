@@ -152,6 +152,14 @@ struct Softened {
 };
 Softened softened(std::string_view path);
 
+// OpenBL's: how the world sounds to a player `rate` times as fast as it is
+// (sim::celerity_rate; docs/AUDIO.md#slowed-sounds): lower, not by all of it
+// (at level 5, 0.4, no word would be made out), and duller.
+struct Slowed {
+    float pitch = 1, muffle = 0;
+};
+Slowed slowed(float rate);
+
 // Hunted Music's rumble under a calm track this loud as it plays (none: as
 // under a quiet one): 6 LU under it, so that with the dulled track the two
 // together are a little fainter than the track alone was.
@@ -197,6 +205,10 @@ public:
     // dull and further off, over a low rumble, and with Music on the Beat it
     // takes a fight's place once all have lost them.
     void set_hunted_music(bool on) { hunted_music_ = on; }
+    // How much faster than the world the player is by Celerity, eased: its
+    // sounds are slowed with it (slowed()), not the player's own, the music
+    // or a window's.
+    float slowed_by() const { return slowed_by_; }
     // How much of that is heard now, 0..1.
     float hunted() const { return hunted_; }
     // The storm as last heard.
@@ -285,6 +297,7 @@ private:
     Music music_{mixer_};
     std::array<Music::Track, 3> music_tracks_; // Their clips are kept while the scheme lasts.
     bool hunted_music_ = false;
+    float slowed_by_ = 1;
     float hunted_ = 0;
     Clip rumble_clip_; // Made to go round.
     audio::Mixer::Sound rumble_ = 0;

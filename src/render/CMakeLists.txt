@@ -86,6 +86,8 @@ openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/sprite.hlsl vert v
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/sprite.hlsl frag ps_main openbl_sprite_ps)
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/sprite.hlsl vert vs_soft openbl_sprite_soft_vs)
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/sprite.hlsl frag ps_soft openbl_sprite_soft_ps)
+openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/celerity_trails.hlsl vert vs_main openbl_celerity_trails_vs)
+openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/celerity_trails.hlsl frag ps_main openbl_celerity_trails_ps)
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/feedback.hlsl vert vs_main openbl_feedback_vs)
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/feedback.hlsl frag ps_main openbl_feedback_ps ${PROJECT_SOURCE_DIR}/shaders/tone.hlsli ${PROJECT_SOURCE_DIR}/shaders/output.hlsli)
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/ambient_occlusion.hlsl vert vs_main openbl_ambient_occlusion_vs)

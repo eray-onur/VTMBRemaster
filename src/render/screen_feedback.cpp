@@ -1,9 +1,12 @@
 #include "openbl/render/screen_feedback.hpp"
 
+#include "openbl_celerity_trails_ps.h"
+#include "openbl_celerity_trails_vs.h"
 #include "openbl_feedback_ps.h"
 #include "openbl_feedback_vs.h"
 
 #include <algorithm>
+#include <cmath>
 #include <span>
 
 namespace openbl::render {
@@ -21,6 +24,15 @@ struct ScreenFeedback::PushConstants {
     float aspect = 1;
 };
 
+struct ScreenFeedback::TrailConstants {
+    glm::vec4 before[3];
+    glm::vec4 rect{0, 0, 1, 1};
+    glm::vec4 who{0, 0, 0, 0};
+    float depth_to_z[2] = {0, 0};
+    float projection[2] = {1, 1};
+    float keep = 0;
+    float start = 0;
+};
 
 ScreenFeedback::ScreenFeedback(rhi::Device& device) : device_(device) {
     rhi::PipelineDesc pd;
@@ -34,6 +46,11 @@ ScreenFeedback::ScreenFeedback(rhi::Device& device) : device_(device) {
     pd.depth_test = false;
     pd.depth_write = false;
     pipeline_ = device_.create_pipeline(pd);
+    rhi::PipelineDesc td = pd;
+    td.vertex.spirv = openbl_celerity_trails_vs;
+    td.pixel.spirv = openbl_celerity_trails_ps;
+    td.push_constant_size = sizeof(TrailConstants);
+    trail_pipeline_ = device_.create_pipeline(td);
     rhi::SamplerDesc sd;
     sd.address = rhi::AddressMode::Clamp;
     sampler_ = device_.create_sampler(sd);
@@ -62,7 +79,7 @@ const rhi::RenderTarget& ScreenFeedback::scene(bool sampled_depth, bool float_ta
         scene_float_ = float_target;
         refracted_ = device_.create_render_target(w, h, 1, false, format);
         for (auto& c : combined_) {
-            c = device_.create_render_target(w, h, 1, false, format);
+            c = device_.create_render_target(w, h, 1, false, rhi::Format::RGBA16_Float);
         }
         fresh_ = true;
     }
@@ -115,7 +132,76 @@ void ScreenFeedback::combine(rhi::CommandList& cmd, float inset, float alpha, fl
     draw(cmd, view, combined_[current_]->texture(), mask ? *mask : *white_, inset, fresh_ ? 0.0f : alpha, blur);
     cmd.end_render_target();
     current_ = next;
+    fresh_ = trailing_ = false;
+}
+
+void ScreenFeedback::trails(rhi::CommandList& cmd, const glm::mat4& projection, const glm::mat4& view,
+                            const Trails& t) {
+    const rhi::Texture* const depth = scene_->depth_texture();
+    if (!depth) {
+        combine(cmd, 0.0f, 0.0f);
+        return;
+    }
+    // Another effect's frame, or another field of view: none to go on from.
+    const bool known = trailing_ && !fresh_ && trail_projection_ == projection;
+    const std::size_t next = 1 - current_;
+    const rhi::Texture& frame = scene_->texture();
+    const rhi::Texture& previous = combined_[current_]->texture();
+    auto& group = groups_[{&frame, &previous, depth}];
+    if (!group) {
+        const rhi::Texture* textures[] = {&frame, &previous, depth};
+        group = device_.create_bind_group(*trail_pipeline_, *sampler_, textures);
+    }
+    TrailConstants pc;
+    const glm::mat4 back = trail_view_ * glm::inverse(view);
+    for (int row = 0; row < 3; ++row) {
+        pc.before[row] = {back[0][row], back[1][row], back[2][row], back[3][row]};
+    }
+    pc.depth_to_z[0] = projection[2][2];
+    pc.depth_to_z[1] = projection[3][2];
+    pc.projection[0] = projection[0][0];
+    pc.projection[1] = projection[1][1];
+    pc.keep = known ? std::exp(-std::max(t.seconds, 0.0f) / std::max(t.lasts, 1e-3f)) : 0.0f;
+    pc.start = t.start;
+    const float black[4] = {0, 0, 0, 1};
+    cmd.begin_render_target(*combined_[next], black);
+    cmd.set_pipeline(*trail_pipeline_);
+    cmd.set_bind_group(*group);
+    cmd.set_vertex_buffer(*corners_);
+    cmd.set_index_buffer(*indices_);
+    cmd.push_constants(&pc, sizeof(pc));
+    cmd.draw_indexed(6);
+    for (const Mover& m : t.movers) {
+        if (!known) {
+            break;
+        }
+        // Where their ball is on the screen; from within it, all of it.
+        const glm::vec3 c = view * glm::vec4(m.centre, 1.0f);
+        const float ahead = -c.z;
+        if (ahead < -m.radius) {
+            continue;
+        }
+        pc.rect = {0, 0, 1, 1};
+        if (ahead > m.radius * 1.5f) {
+            const float nearest = ahead - m.radius;
+            const float x = c.x * projection[0][0] / ahead, y = c.y * projection[1][1] / ahead;
+            const float rx = m.radius * 1.5f * std::abs(projection[0][0]) / nearest;
+            const float ry = m.radius * 1.5f * std::abs(projection[1][1]) / nearest;
+            pc.rect = glm::clamp(glm::vec4(x - rx, y - ry, x + rx, y + ry) * 0.5f + 0.5f, 0.0f, 1.0f);
+            if (pc.rect.x >= pc.rect.z || pc.rect.y >= pc.rect.w) {
+                continue;
+            }
+        }
+        pc.who = glm::vec4(glm::vec3(trail_view_ * glm::vec4(m.centre, 1.0f)), m.radius);
+        cmd.push_constants(&pc, sizeof(pc));
+        cmd.draw_indexed(6);
+    }
+    cmd.end_render_target();
+    current_ = next;
     fresh_ = false;
+    trailing_ = true;
+    trail_projection_ = projection;
+    trail_view_ = view;
 }
 
 void ScreenFeedback::focus(rhi::CommandList& cmd, const glm::mat4& projection, float distance, float radius) {
@@ -137,7 +223,7 @@ void ScreenFeedback::focus(rhi::CommandList& cmd, const glm::mat4& projection, f
     draw(cmd, view, view, *depth, pc);
     cmd.end_render_target();
     current_ = next;
-    fresh_ = false;
+    fresh_ = trailing_ = false;
 }
 
 void ScreenFeedback::present(rhi::CommandList& cmd, bool red, const rhi::Texture* glow, float glow_strength,

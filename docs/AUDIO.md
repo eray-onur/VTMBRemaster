@@ -247,6 +247,16 @@ The start is counted in samples by the mixer (`Mixer::play_on`), so it does not 
 
 The world's mood does not know of it: `events_world`'s `OnCombatMusicStart` and the others fire as they did. The rumble is 10.6 s long and was not made to go round; its last two seconds are crossed into its first two (`game::seamless`). It is set 6 LU under the map's calm track (`game::rumble_gain`), so the two together are a little fainter than the calm track alone: in `sm_warehouse_1` about 2.5 LU. It lies around 67 Hz, so small speakers may not give it at all.
 
+### Slowed sounds
+
+*OpenBL's* (agreed by the owner, 2027-01-02; no option, by the owner's wish). Under [Celerity](scripting/disciplines.md#celerity) the world is slowed, but the original plays its sounds as ever. In OpenBL they are lower, slower and duller, more so with each level (`game::slowed`):
+
+- **How much:** the pitch is the player's rate to the power of −0.6, and the dulling 0.75 × (1 − 1 / rate). So at level 1 (1.19 times as fast as the world) the pitch is 0.90, at level 5 (2.5 times) 0.58. By the whole rate it would be 0.4, where speech can no longer be followed. The change takes about half a second, both ways.
+- **What:** all that is heard from a place and is not the player's own: gunshots, voices, steps, machines; also the map's ambient track, the storm's rain and its thunder.
+- **What not:** the player's own steps, weapons and voice, who is as fast as ever; the music; and sounds heard everywhere alike, such as the interface's.
+
+A spoken line lasts longer so, as the speaker's slowed lips do. Test: "Slowed sounds: …" in `tests/test_hunted.cpp`.
+
 ### Hungry hearts
 
 *OpenBL's:* the Audio page's Hungry Hearts (on by default, saved as `snd_hungry_hearts`; `game::HungryHearts`). A vampire with next to no blood left hears the hearts of the living close by: `interface/heartbeat_loop.wav`, which the game plays only while feeding.

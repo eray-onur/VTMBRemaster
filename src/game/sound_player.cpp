@@ -4,6 +4,8 @@
 #include "openbl/formats/error.hpp"
 #include "openbl/formats/mp3.hpp"
 #include "openbl/formats/path.hpp"
+#include "openbl/sim/character.hpp"
+#include "openbl/sim/disciplines.hpp"
 #include "openbl/sim/player.hpp"
 
 #include <cmath>
@@ -238,6 +240,11 @@ HeardPast heard_past(const sim::World& world, const sim::Sound& sound, const Lis
     return out;
 }
 
+Slowed slowed(float rate) {
+    const float r = std::max(rate, 1.0f);
+    return {std::pow(r, -0.6f), 0.75f * (1.0f - 1.0f / r)};
+}
+
 Softened softened(std::string_view path) {
     if (formats::normalize_game_path(path).ends_with("environmental/machines/floresent light2.wav")) {
         return {0.4f, 0.6f}; // -8 dB, and past 3.3 kHz next to nothing.
@@ -312,6 +319,7 @@ void SoundPlayer::update_storm(const sim::World& world, const Listener& l, float
     if (dt <= 0.0f) {
         return; // Paused: they hold.
     }
+    const Slowed slow = slowed(slowed_by_);
     storm_state_ = storm_.update(world, l, dt);
     const float rain = storm_state_.rain;
     // As loud in the open as sm_hub_1's own loop (its volume, 4 of 10); the
@@ -337,6 +345,8 @@ void SoundPlayer::update_storm(const sim::World& world, const Listener& l, float
         voice.muffle = v.muffle;
         voice.front = front;
         voice.pitch = !roof ? kPitch[i] : storm_state_.heard.hard_roof ? 1.25f : 0.8f;
+        voice.pitch *= slow.pitch;
+        voice.muffle = 1.0f - (1.0f - voice.muffle) * (1.0f - slow.muffle);
         voice.loop = voice.pausable = true;
         voice.echo = roof && room_reverb_ ? 0.5f : 0.0f;
         if (rain_[i]) {
@@ -366,8 +376,8 @@ void SoundPlayer::update_storm(const sim::World& world, const Listener& l, float
             v.left = t.left;
             v.right = t.right;
             v.front = t.front;
-            v.pitch = t.pitch;
-            v.muffle = t.muffle;
+            v.pitch = t.pitch * slow.pitch;
+            v.muffle = 1.0f - (1.0f - t.muffle) * (1.0f - slow.muffle);
             v.pausable = true;
             v.echo = room_reverb_ ? 0.3f : 0.0f;
             thunder_.push_back(mixer_.play(std::move(c), v));
@@ -781,6 +791,15 @@ void SoundPlayer::update(const sim::World* world, const Listener& listener, bool
         constexpr std::size_t kPiece = 200;
         ways_->step(kPiece);
     }
+    {
+        const sim::Player* p = world->player();
+        const float rate = p && p->character() ? sim::celerity_rate(*p->character()) : 1.0f;
+        slowed_by_ += (rate - slowed_by_) * std::min(dt / 0.15f, 1.0f); // The world winds down, and up again.
+        if (std::abs(rate - slowed_by_) < 0.002f) {
+            slowed_by_ = rate;
+        }
+    }
+    const Slowed slow = slowed(slowed_by_);
     update_storm(*world, listener, dt);
     update_hunted(*world, dt);
     update_music(*world, listener, dt);
@@ -898,6 +917,10 @@ void SoundPlayer::update(const sim::World* world, const Listener& listener, bool
         }
         if (balanced_music_) {
             muffle = 1.0f - (1.0f - muffle) * (1.0f - p.soft.muffle);
+        }
+        if (distance || id == world->sound_schemes().tracks()[sim::SoundSchemes::kAmbient].sound) {
+            pitch *= slow.pitch;
+            muffle = 1.0f - (1.0f - muffle) * (1.0f - slow.muffle);
         }
         const float echo = room_reverb_ ? echo_share(*world, sound, listener) : 0.0f;
         if (p.handle) {
