@@ -161,6 +161,7 @@ add_executable(openbl_tests
     test_frenzy.cpp
     test_staking.cpp
     test_npc_powers.cpp
+    test_presence.cpp
     test_wall_cover.cpp
     test_melee_aim.cpp
     test_melee_weight.cpp

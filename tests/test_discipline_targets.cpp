@@ -776,6 +776,7 @@ TEST_CASE("Discipline targets integration: Presence about the player, its hits b
         w.entity(victim)->place(w, {at[0] + away, at[1], at[2]}, 180.0f);
     };
     sim::DisciplineHits& hits = w.discipline_hits();
+    hits.presence_beyond = false; // The original's (OpenBL's own: test_presence.cpp).
     sim::Character& them = *w.character(victim);
     const auto under = [&]() -> const sim::DisciplineHit* {
         for (const sim::DisciplineHit& h : hits.hits()) {

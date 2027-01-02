@@ -10,6 +10,7 @@
 #include "openbl/sim/entity.hpp"
 
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <random>
 #include <set>
@@ -217,6 +218,38 @@ public:
     //   more the nearer (Presence_Jitter_Scalar and _Speed).
     // With no one on the list every Presence hit ends and the numbers go.
     void update_presence(World& world);
+    // *OpenBL's* (Alternative Balancing; agreed with the owner on
+    // 2027-01-02; docs/scripting/disciplines.md#presence-beyond): what the
+    // player's own Presence does besides, by its level, to those under its
+    // hit. Never to the player, nor by an NPC's Presence. Off: the original's.
+    // - Their blows and shots come slower (Character::presence_pace).
+    // - They falter (take_falters): as they come within reach, and those who
+    //   fight the player now and then after.
+    // - Who fights the player is rolled for anew every kPresenceRoll seconds
+    //   in reach, not once: for the trance by the power's own chances, and at
+    //   levels 4 and 5 for fear (the power's Hit_Human_Afraid, which nothing
+    //   in the shipped files deals). Both have an end, a blow breaks the
+    //   trance, and neither comes again for kPresenceRest seconds.
+    bool presence_beyond = true;
+    static constexpr double kPresenceRoll = 5.0;  // Seconds from one roll to the next.
+    static constexpr double kPresenceRest = 5.0;  // After a trance or a fright.
+    static constexpr double kTranceLeast = 6.0, kTranceMost = 9.0;
+    static constexpr double kFearLasts = 8.0;
+    // How one in reach stands to the player; only the game knows their fights.
+    struct PresenceFoe {
+        bool fights = false;  // It fights the player,
+        bool alone = false;   // with nobody at its side.
+        bool steady = false;  // Never put to flight (a fight or a part of its own).
+    };
+    void set_presence_foe(std::function<PresenceFoe(EntityId)> foe) { presence_foe_ = std::move(foe); }
+    // Those who falter now, since the last call.
+    std::vector<EntityId> take_falters() { return std::exchange(falters_, {}); }
+    // What the player's Presence has people think of them, in points of a
+    // hundred: the data's Reaction (Presence-Awe) +20 and (Presence-General)
+    // +10 a level above the first, which nothing in the original reads. 0
+    // without it, out of its effect radius, for bosses and whoever it has no
+    // effect on.
+    int presence_awe(World& world, EntityId id) const;
     const std::vector<DisciplineFlight>& flights() const { return flights_; }
     std::vector<DisciplineFlight> take_flights() { return std::exchange(flights_begun_, {}); }
     // The flights gone without landing since the last call
@@ -256,7 +289,18 @@ public:
 
 private:
     // `power` reaches `id` (the one aimed at when `primary`): its hit picked and applied.
-    void land(World& world, const formats::DisciplineTarget& power, EntityId caster, EntityId id, bool primary);
+    // With `as`, the hit table it names, for its seconds.
+    struct LandAs {
+        std::string table;
+        double seconds = -1; // Below 0: the table's Duration.
+        bool breaks = false; // A blow ends it.
+        bool flinch = true;
+    };
+    void land(World& world, const formats::DisciplineTarget& power, EntityId caster, EntityId id, bool primary,
+              const LandAs* as = nullptr);
+    // The player's Presence on `id` (presence_beyond): its hit begun, or with
+    // one held already (`again`) the next roll and falter.
+    void sway(World& world, const formats::DisciplineTarget& power, EntityId caster, EntityId id, bool again);
     // `power` sent at `id` from `from` (one with a Projectile), to land on arrival.
     void launch(World& world, const formats::DisciplineTarget& power, EntityId caster, EntityId id,
                 const formats::Vec3& from, bool primary);
@@ -276,6 +320,14 @@ private:
     std::map<EntityId, double> presence_next_; // When each character next looks at the Presence about it.
     std::set<EntityId> presence_marked_;       // Those with a penalty or a benefit of it now.
     bool presence_on_ = false;
+    struct Sway {
+        bool rolled = false;
+        double next_roll = 0;   // No trance and no fright before.
+        double next_falter = 0;
+    };
+    std::map<EntityId, Sway> swayed_; // While the player's Presence lasts.
+    std::function<PresenceFoe(EntityId)> presence_foe_;
+    std::vector<EntityId> falters_;
     std::mt19937 rng_{20041116};
 };
 

@@ -1077,6 +1077,14 @@ bool NpcCombat::armed(sim::World& world, sim::EntityId id) {
     return fighter(world, id) != nullptr;
 }
 
+void NpcCombat::falter(sim::EntityId id, float time, float seconds) {
+    if (const auto it = fighters_.find(id); it != fighters_.end()) {
+        Fighter& f = it->second;
+        f.next_attack = std::max(f.next_attack, time + seconds);
+        f.brain.next_attack = std::max(f.brain.next_attack, time + seconds);
+    }
+}
+
 void NpcCombat::provoke(sim::World& world, sim::EntityId id) {
     const sim::Player* p = world.player();
     if (p && boss_of(world, id) == p->id()) {
@@ -2868,7 +2876,10 @@ void NpcCombat::shoot(sim::World& world, NpcActions& actions, const Foe& foe, si
     const float pause = std::uniform_real_distribution<float>(f.npc_rate_min, f.npc_rate_max)(rng);
     // (*OpenBL's:* sooner by a Celerity it uses itself, sim::Npc::quickness.)
     const auto* npc = dynamic_cast<const sim::Npc*>(&e);
-    f.next_attack = time + npc_shot_pause(f.attack_rate, pause, distance, f.npc_rate_range) / (npc ? npc->quickness() : 1.0f);
+    // (And later under the player's Presence, Character::presence_pace.)
+    const sim::Character* c = world.character(id);
+    f.next_attack = time + npc_shot_pause(f.attack_rate, pause, distance, f.npc_rate_range) *
+                               (c ? c->presence_pace : 1.0f) / (npc ? npc->quickness() : 1.0f);
     // The shot: at the player's chest (or the point given), each of its
     // Ammo_Fired pellets off by up to half the spread.
     const formats::Vec3 muzzle{at[0], at[1], at[2] + 56.0f};

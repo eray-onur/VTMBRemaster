@@ -100,6 +100,14 @@ public:
     // On its way to a death the power deals (Blood Boil's burst, the
     // suicides): no blow makes it dodge, block or flinch out of it.
     bool doomed(sim::EntityId id) const;
+    // *OpenBL's:* put to flight by the player's Presence
+    // (sim::DisciplineHits::presence_beyond), till that is over: it runs and
+    // cowers, struck or not, and does not fight.
+    bool afraid(sim::EntityId id) const { return afraid_.contains(id); }
+    // *OpenBL's:* `id` falters under it: the daze the powers' files name and
+    // leave out (ACT_PRESENCE_DAZED, for the second they give it).
+    static constexpr float kFalter = 1.0f;
+    void falter(const sim::World& world, sim::EntityId id);
     // Possessed (its hit still on): it follows and fights for the caster,
     // and fears nothing.
     bool possessed(sim::EntityId id) const { return possessed_.count(id) != 0; }
@@ -177,6 +185,7 @@ private:
     std::set<sim::EntityId> let_go_;
     std::function<bool(sim::EntityId)> grappled_;
     std::set<sim::EntityId> possessed_;
+    std::set<sim::EntityId> afraid_;
     std::set<sim::EntityId> calm_;
     // Cut off from its squad by its hit (D_DISCONNECT_SQUAD), until the hit ends.
     std::set<sim::EntityId> cut_off_;

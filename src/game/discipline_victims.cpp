@@ -355,6 +355,10 @@ void DisciplineVictims::start(sim::World& world, NpcActions& actions, NpcCombat&
         return;
     }
     if (formats::iequals(s, "SCHED_TROIKA_D_AFRAID")) {
+        if (hit.aura && hit.until >= 0) {
+            combat.forget(hit.target); // Its fight, till it is over (afraid).
+            afraid_.insert(hit.target);
+        }
         reactions.frighten(world, actions, hit.target, time);
         log_.push_back(who + " afraid (" + hit.name + ")");
         return;
@@ -478,10 +482,20 @@ bool DisciplineVictims::start_chain(sim::World& world, NpcActions& actions, NpcC
     return true;
 }
 
+void DisciplineVictims::falter(const sim::World& world, sim::EntityId id) {
+    gestures_.push_back({id, "ACT_PRESENCE_DAZED", world.time(), kFalter});
+}
+
 void DisciplineVictims::end(sim::World& world, NpcActions& actions, NpcCombat& combat, const sim::DisciplineHit& hit,
                             float time) {
+    // Presence's plain hit holds nobody, so its end lets nobody go: a trance
+    // or a fright that took its place begins before this end is told.
+    const bool held_nobody = hit.aura && hit.schedule.empty();
+    if (hit.aura && formats::iequals(hit.schedule, "SCHED_TROIKA_D_AFRAID")) {
+        afraid_.erase(hit.target);
+    }
     // Back in its squad, at any end of its hit (0x101def94).
-    if (cut_off_.erase(hit.target) != 0) {
+    if (!held_nobody && cut_off_.erase(hit.target) != 0) {
         world.squads().reconnect(hit.target);
     }
     // The end's block (OnEnd, or OnInterrupt when broken) applied as a hit
@@ -498,8 +512,11 @@ void DisciplineVictims::end(sim::World& world, NpcActions& actions, NpcCombat& c
             gesture(world, *after, hit.target);
         }
     }
-    const bool was_possessed = possessed_.erase(hit.target) != 0;
     const sim::Character* c = world.character(hit.target);
+    if (held_nobody && c && !sim::dead(*c)) {
+        return;
+    }
+    const bool was_possessed = possessed_.erase(hit.target) != 0;
     if (!c || sim::dead(*c)) {
         victims_.erase(hit.target);
         copies_.clear(hit.target);

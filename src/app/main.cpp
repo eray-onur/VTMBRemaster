@@ -1947,7 +1947,31 @@ public:
                    (npc && npc->transform_start() >= 0) || crouchers_.driving(id);
         };
         // (Nor through the warning of a power it calls on.)
-        npc_combat_.set_busy([this](sim::EntityId id) { return npc_powers_.casting(id) || npc_held_(id); });
+        // Nor put to flight by the player's Presence (OpenBL's).
+        npc_combat_.set_busy([this](sim::EntityId id) {
+            return npc_powers_.casting(id) || npc_held_(id) || discipline_victims_.afraid(id);
+        });
+        npc_reactions_.set_afraid([this](sim::EntityId id) { return discipline_victims_.afraid(id); });
+        // Who in the player's Presence fights them, and with whom
+        // (sim::DisciplineHits::presence_beyond).
+        simulation_->discipline_hits().set_presence_foe([this](sim::EntityId id) {
+            sim::DisciplineHits::PresenceFoe foe;
+            const sim::Entity* e = simulation_->entity(id);
+            if (!e || !npc_combat_.fighting(id) || npc_held_(id)) {
+                return foe;
+            }
+            foe.fights = sim::player_disposition(*e) == sim::Disposition::Hate;
+            foe.steady = scripted_.possessed(id) || choreo_.held(id) || talking(id) || !e->value("dialogname").empty() ||
+                         e->number("is_bossmonster") != 0 || e->number("stay_entrenched") != 0;
+            constexpr float kNear = 768.0f;
+            const formats::Vec3 at = e->position();
+            foe.alone = std::ranges::none_of(simulation_->ids_of<sim::Npc>(), [&](sim::EntityId other) {
+                const sim::Entity* o = other == id ? nullptr : simulation_->entity(other);
+                return o && !o->removed() && npc_combat_.fighting(other) &&
+                       std::hypot(o->position()[0] - at[0], o->position()[1] - at[1], o->position()[2] - at[2]) < kNear;
+            });
+            return foe;
+        });
         npc_combat_.set_harmless([this](sim::EntityId id) { return dogs_.harmless(*simulation_, id); });
         // Andrei's beast and the Chang brothers pick their own schedules
         // first at the end of each of the melee's
@@ -3424,6 +3448,7 @@ public:
         simulation_->perception().talking_breaks_cover = !options_ || options_->alternative_balancing;
         simulation_->reactions().animals_tell_nobody = !options_ || options_->alternative_balancing;
         simulation_->frenzy().waits_for_hands = !options_ || options_->alternative_balancing;
+        simulation_->discipline_hits().presence_beyond = !options_ || options_->alternative_balancing;
         if (command_down(input, "+use") || at_computer_) {
             simulation_->perception().note_player_action(sim::kObfuscateUsing);
         }
@@ -11727,7 +11752,11 @@ private:
             }
         }
         for (const sim::DisciplineHit& h : simulation_->discipline_hits().take_ended()) {
+            const bool was_afraid = h.aura && discipline_victims_.afraid(h.target);
             discipline_victims_.end(*simulation_, npc_actions_, npc_combat_, h, fight_clock_);
+            if (was_afraid && !discipline_victims_.afraid(h.target)) {
+                npc_reactions_.rouse(*simulation_, npc_actions_, npc_combat_, h.target, fight_clock_); // Back to its fight.
+            }
             // Its lasting particles (Mass Hallucination's swirl over the
             // head, 20 s) end with it, early too (the victim dead): no longer
             // emitting, what they gave off finishing (TurnOff, then SUB_Remove
@@ -11752,10 +11781,25 @@ private:
             }
             if (const formats::DisciplineBlock* table = hit_table(h)) {
                 const formats::DisciplineBlock* after = table->block(h.interrupted ? "OnInterrupt" : "OnEnd");
+                if (!after && h.interrupted && h.aura) {
+                    after = table->block("OnInterruptSchedule"); // The trance broken (OpenBL's: presence_beyond).
+                }
                 if (const formats::DisciplineBlock* fx = after ? after->block("Effect_Tgt_Hit") : nullptr) {
                     play_discipline_fx(*fx, h.target, -1.0, time);
                 }
             }
+        }
+        // Those who falter under the player's Presence (OpenBL's).
+        // Not those a script, a scene, a talk or another power has, nor those
+        // at an interesting place: they may sit, lie or dance.
+        for (const sim::EntityId id : simulation_->discipline_hits().take_falters()) {
+            const game::NpcOwner has = owner(id);
+            if (has <= game::NpcOwner::Talking || (has == game::NpcOwner::Visiting && !places_.waypoint(id))) {
+                continue;
+            }
+            discipline_victims_.falter(*simulation_, id);
+            npc_combat_.falter(id, fight_clock_, game::DisciplineVictims::kFalter);
+            std::cout << "discipline: " << id << " falters\n";
         }
         // Those the player has let go of, dazed (docs/scripting/feeding.md#the-daze);
         // then the schedules scripts put NPCs on
@@ -15745,6 +15789,10 @@ private:
                         look.partner = c.eye;
                     }
                 }
+            } else if (player_eye && !scripted_.possessed(id) && !choreo_.held(id) && !npc_reactions_.handling(id) &&
+                       !simulation_->perception().obfuscated(*simulation_) &&
+                       simulation_->discipline_hits().presence_awe(*simulation_, id) > 0) {
+                look.partner = player_eye; // The player's Presence draws the eye (OpenBL's).
             } else if (const auto next = scripted_.waypoint(id)   ? scripted_.waypoint(id)
                                          : patrols_.waypoint(id) ? patrols_.waypoint(id)
                                                                  : places_.waypoint(id)) {
@@ -17042,7 +17090,30 @@ private:
         const auto looking = bodies_.update(
             time, idle, [this](sim::EntityId id) { return characters_ && characters_->in_view(static_cast<std::int32_t>(id)); },
             melee_rng_);
+        // The player's Presence: idle passers-by turn to watch them (OpenBL's).
+        // Not those with a conversation of their own, who stand as their maps
+        // have placed them (Knox): their eyes alone go to the player.
+        const float watch_dt = std::clamp(time - watch_time_, 0.0f, 0.1f);
+        watch_time_ = time;
+        const bool hidden = simulation_->perception().obfuscated(*simulation_);
+        std::set<sim::EntityId> watching;
+        for (const game::NpcBodies::Idle& i : idle) {
+            const sim::Entity* e = simulation_->entity(i.id);
+            if (!e || !(formats::iequals(e->classname(), "npc_VPedestrian") ||
+                        formats::iequals(e->classname(), "npc_VDialogPedestrian")) ||
+                !e->value("dialogname").empty()) {
+                continue;
+            }
+            const bool awed = !hidden && simulation_->discipline_hits().presence_awe(*simulation_, i.id) > 0;
+            if (awed) {
+                watching.insert(i.id);
+            }
+            npc_reactions_.watch(*simulation_, i.id, awed, time, watch_dt);
+        }
         for (const sim::EntityId id : looking) {
+            if (watching.contains(id)) {
+                continue;
+            }
             npc_reactions_.look_around(*simulation_, npc_actions_, id, time, melee_rng_);
         }
         if (conversing_ != sim::kNoEntity) {
@@ -17058,6 +17129,7 @@ private:
     std::set<sim::EntityId> crosses_; // Those with the holy light's cross in hand.
     std::function<bool(sim::EntityId)> npc_held_; // Something else than the fight has it.
     game::NpcReactions npc_reactions_;
+    float watch_time_ = 0; // When the awed last turned (NpcReactions::watch).
     game::NpcPatrols patrols_;
     game::Police police_;
     game::NpcPlaces places_{gfs_};

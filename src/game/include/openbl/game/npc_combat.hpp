@@ -310,6 +310,9 @@ public:
     bool fighting_anyone(sim::World& world) const;
     // Whether one of those sees whom it fights (OpenBL's Hunted Music).
     bool seeing_anyone(sim::World& world) const;
+    // *OpenBL's:* fighter `id` begins no attack for `seconds` from `time`: it
+    // falters under the player's Presence (DisciplineVictims::falter).
+    void falter(sim::EntityId id, float time, float seconds);
     // NPCs something else moves or turns now (NpcReactions::handling): a
     // hater not yet fighting leaves its turning to noises to that.
     void set_handled(std::function<bool(sim::EntityId)> handled) { handled_ = std::move(handled); }
@@ -738,6 +741,7 @@ private:
         float tolerance = 0;  // Running up: to within this of the player.
         float outside = 0, inside = 0; // It ends beyond (within) this distance; 0: no such end.
         float last_attack = -1e9f, last_stepback = -1e9f;
+        float next_attack = -1e9f; // None begins before: the player's Presence (OpenBL's).
         float high_at = -1;   // m_flMeleeHeightDiffTimer: when a player above or below has been so long enough.
         float next_think = 0; // Its conditions are gathered ten times a second.
         bool stepback = false; // COND_SHOULD_STEPBACK.

@@ -152,6 +152,13 @@ public:
     // looks around or into a noise. The reaction is over at once, and lets the body be: it is the
     // taker's now, playing what the taker gave it.
     void set_taken(std::function<bool(sim::EntityId, State)> taken) { taken_ = std::move(taken); }
+    // *OpenBL's:* NPCs put to flight by the player's Presence
+    // (DisciplineVictims::afraid): struck, they run on.
+    void set_afraid(std::function<bool(sim::EntityId)> afraid) { afraid_ = std::move(afraid); }
+    // *OpenBL's:* an idle passer-by with the player's Presence about it
+    // (`awed`) and the player in clear sight turns to watch them, and turns
+    // back once it is over (docs/scripting/disciplines.md#presence-beyond).
+    void watch(sim::World& world, sim::EntityId id, bool awed, float time, float dt);
     // An idle NPC looks around where it stands (ALERT_LOOK_AROUND_NI: 3 s
     // and up to 3 more of it, then up to 2 idle), unless something has it.
     // The idle schedule rolls for it (NpcBodies::update).
@@ -200,6 +207,12 @@ private:
         int unknown_repeats = 0;      // Times it has seen that one anew (m_iSeeUnknownRepeatSightings).
         bool unknown_ignored = false; // It lets this sighting be (IGNORE_UNKNOWN) ...
         bool unknown_shrugged = false; // ... and has had its look at it (FINISHED_IGNORE_UNKNOWN).
+        // The player's Presence (OpenBL's).
+        bool watching = false;        // Turned to them (watch), from facing `watch_yaw`;
+        bool watch_sees = false;      // they are in clear sight, as last looked at.
+        float watch_yaw = 0, watch_look = 0;
+        bool awed = false;            // It lets a petty crime pass, as rolled, till then.
+        float awed_until = 0;
         float unknown_run_at = 0;     // m_flSeeUnknownRunTimer: an ignored one walking up is looked into from then.
     };
     // Moves `e` towards `goal` along the graph at its `activity`'s speed;
@@ -231,6 +244,7 @@ private:
     std::vector<std::pair<sim::EntityId, Cue>> cues_;
     std::function<bool(sim::EntityId)> skip_;
     std::function<bool(sim::EntityId)> held_;
+    std::function<bool(sim::EntityId)> afraid_;
     std::function<bool(sim::EntityId, State)> taken_;
 };
 

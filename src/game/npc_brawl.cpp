@@ -297,7 +297,8 @@ std::optional<float> NpcCombat::brawl_think(sim::World& world, NpcActions& actio
     // while they are knocked down. As in the original he struck every 5 s or
     // so, and one that stood against him hardly at all.
     const bool hengeyokai = sim::hengeyokai_class(e.classname());
-    const bool victim_open = !player.player || time >= no_attack_until_;
+    // (Nor does one begin while the player's Presence has it hold back, OpenBL's.)
+    const bool victim_open = (!player.player || time >= no_attack_until_) && time >= b.next_attack;
     enum class Cond { None, CanAttack, TooFarForMelee, TooFarToAttack, NotFacing, TooClose } cond = Cond::None;
     const MeleeAttack* attack = nullptr;
     if (!victim_open) {
@@ -681,6 +682,12 @@ std::optional<float> NpcCombat::brawl_think(sim::World& world, NpcActions& actio
             sim::play_item_sound(world, e.value("additionalequipment"), "swish", id);
         }
         b.last_attack = time;
+        // *OpenBL's:* under the player's Presence it waits a part of the
+        // swing's own length after it (Character::presence_pace).
+        if (const sim::Character* c = world.character(id); c && c->presence_pace > 1.0f) {
+            const auto info = actions.sequence(world, id, attack->label);
+            b.next_attack = time + (info && info->duration > 0.05f ? info->duration : 1.0f) / quick * c->presence_pace;
+        }
         b.doing = Brawl::Attack;
         log_.push_back(name_of(e) + " attacks from " + std::to_string(static_cast<int>(flat)) + " units (" + attack->label + ")");
         return std::nullopt;

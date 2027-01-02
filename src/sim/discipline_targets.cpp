@@ -449,7 +449,7 @@ void DisciplineHits::launch(World& world, const formats::DisciplineTarget& power
 }
 
 void DisciplineHits::land(World& world, const formats::DisciplineTarget& power, EntityId caster, EntityId id,
-                          bool primary) {
+                          bool primary, const LandAs* as) {
     Player* player = world.player();
     const double now = world.time();
     const TargetKind kind = target_kind(world, id);
@@ -458,7 +458,7 @@ void DisciplineHits::land(World& world, const formats::DisciplineTarget& power, 
     // No_Friends: not on the caster's followers nor its squad (CanAffect,
     // 0x101e1b9e). Until 2026-12-22 OpenBL counted no one a friend here.
     const bool friendly = id != caster && friend_of(world, id, caster);
-    const std::string table = pick_hit(power, kind, roll, id == caster, friendly, primary, &picks_);
+    const std::string table = as ? as->table : pick_hit(power, kind, roll, id == caster, friendly, primary, &picks_);
     const formats::DisciplineBlock* hit = table.empty() ? nullptr : power.hit(table);
     if (!hit) {
         return;
@@ -481,7 +481,7 @@ void DisciplineHits::land(World& world, const formats::DisciplineTarget& power, 
     h.caster = caster;
     h.schedule = hit->field("AI_Schedule");
     h.npc_flag = hit->field("AI_NPCFlag");
-    h.flinch = std::atoi(std::string(hit->field("Flinch")).c_str()) != 0;
+    h.flinch = std::atoi(std::string(hit->field("Flinch")).c_str()) != 0 && (!as || as->flinch);
     h.knockback = std::atoi(std::string(hit->field("Knockback")).c_str()) != 0;
     h.possession = std::atoi(std::string(hit->field("DoPossession")).c_str()) != 0;
     h.frenzy = std::atoi(std::string(hit->field("DoFrenzy")).c_str()) != 0;
@@ -494,7 +494,7 @@ void DisciplineHits::land(World& world, const formats::DisciplineTarget& power, 
             h.effect = trait->field("Effect");
         }
     }
-    h.remove_on_damage = power.remove_on_damage;
+    h.remove_on_damage = power.remove_on_damage || (as && as->breaks);
     h.remove_on_bump = power.remove_on_bump;
     if (const formats::DisciplineBlock* on_end = hit->block("OnEnd")) {
         h.end_schedule = on_end->field("AI_Schedule");
@@ -510,7 +510,9 @@ void DisciplineHits::land(World& world, const formats::DisciplineTarget& power, 
     const float duration_scale = by ? by->effect_percent("Duration", power.discipline) * 0.01f : 1.0f;
     const float damage_scale = by ? by->effect_percent("Damage", power.discipline) * 0.01f : 1.0f;
     const std::string_view duration = hit->field("Duration");
-    const float seconds = duration.empty() ? 0.0f : roll_range(duration, rng_) * duration_scale;
+    const float seconds = as && as->seconds > 0 ? static_cast<float>(as->seconds)
+                          : duration.empty()    ? 0.0f
+                                                : roll_range(duration, rng_) * duration_scale;
     h.until = seconds < 0 ? -1.0 : now + seconds;
     Character* victim = character_of(world, id);
     Character* source = id == caster ? nullptr : character_of(world, caster);
@@ -729,6 +731,102 @@ void DisciplineHits::blood_explode(World& world, EntityId victim, EntityId kille
     gib_corpse(world, victim);
 }
 
+namespace {
+
+// The level a Presence hit weighs by: its effect group's own ("Discipline
+// (Presence-Level3)": a supernatural's hit has the group of two levels
+// lower), else the power's; 0 for a hit with no effect (shrugged off).
+int presence_weight(const DisciplineHit& hit) {
+    if (hit.effect.empty()) {
+        return 0;
+    }
+    for (const std::string_view s : {std::string_view(hit.effect), std::string_view(hit.power)}) {
+        const auto at = s.find_last_of("12345");
+        if (at != std::string_view::npos) {
+            return s[at] - '0';
+        }
+    }
+    return 1;
+}
+
+} // namespace
+
+void DisciplineHits::sway(World& world, const formats::DisciplineTarget& power, EntityId caster, EntityId id,
+                          bool again) {
+    const double now = world.time();
+    const TargetKind kind = target_kind(world, id);
+    const PresenceFoe foe = presence_foe_ ? presence_foe_(id) : PresenceFoe{};
+    Sway& s = swayed_[id];
+    picks_.rng = &rng_;
+    const auto whole = [&](int least, int most) { return std::uniform_int_distribution<int>(least, most)(rng_); };
+    LandAs as;
+    as.flinch = !again && !s.rolled;
+    bool struck = false; // Entranced or put to flight.
+    if (now >= s.next_roll && (!s.rolled || foe.fights)) {
+        s.rolled = true;
+        s.next_roll = now + kPresenceRoll;
+        const std::string table = pick_hit(power, kind, whole(0, 100), false, false, false, &picks_);
+        const formats::DisciplineBlock* hit = table.empty() ? nullptr : power.hit(table);
+        if (hit && !hit->field("AI_Schedule").empty()) {
+            as.table = table;
+            as.seconds = std::uniform_real_distribution<double>(kTranceLeast, kTranceMost)(rng_);
+            as.breaks = struck = true;
+        } else if (const Character* c = world.character(id); c && power.level >= 4 && foe.fights && !foe.steady && !kind.supernatural &&
+                                                             !kind.boss && kind.strata <= 0 && power.hit("Hit_Human_Afraid")) {
+            // One in ten at level 4, three in twenty at 5; twice that for who
+            // is alone, and again for who has lost half their health.
+            int chance = power.level >= 5 ? 15 : 10;
+            chance *= foe.alone ? 2 : 1;
+            chance *= c->current("Health") * 2 > c->current("Max_Health") ? 2 : 1; // (Health counts what is lost.)
+            if (whole(0, 99) < chance) {
+                as.table = "Hit_Human_Afraid";
+                as.seconds = kFearLasts;
+                struck = true;
+            }
+        }
+        if (struck) {
+            s.next_roll = now + as.seconds + kPresenceRest;
+        }
+    }
+    if (!struck) {
+        if (!again) {
+            as.table = pick_hit(power, kind, 101, false, false, false, &picks_); // Past every chance: the plain hit.
+            as.seconds = -1;
+        }
+        const formats::DisciplineBlock* hit = again ? nullptr : power.hit(as.table);
+        const formats::DisciplineBlock* trait = hit ? hit->block("TraitEffect") : nullptr;
+        if (now >= s.next_falter && (again ? foe.fights : hit && (trait || !hit->field("Effect").empty()))) {
+            s.next_falter = now + std::uniform_real_distribution<double>(5.0, 9.0)(rng_);
+            falters_.push_back(id);
+        }
+    }
+    if (struck || !again) {
+        land(world, power, caster, id, false, &as);
+    }
+}
+
+int DisciplineHits::presence_awe(World& world, EntityId id) const {
+    const Player* player = world.player();
+    const Character* me = player ? player->character() : nullptr;
+    if (!presence_beyond || !me || id == player->id() || dead(*me) || me->fx("Fx_Presence") <= 0 || !world.rules()) {
+        return 0;
+    }
+    const int level = std::clamp(me->current("Active_Presence"), 0, 5);
+    const Entity* e = world.entity(id);
+    const Character* c = world.character(id);
+    const formats::StatDef* def = world.rules()->stat("Presence");
+    if (level <= 0 || !def || !e || e->removed() || e->hidden() || !c || dead(*c)) {
+        return 0;
+    }
+    const formats::Vec3 at = e->position(), feet = player->feet();
+    const float away = std::hypot(at[0] - feet[0], at[1] - feet[1], at[2] - feet[2]);
+    if (away >= static_cast<float>(table_at(*def, "Presence_Effect_Radius", static_cast<std::size_t>(level), 0))) {
+        return 0;
+    }
+    const TargetKind kind = target_kind(world, id);
+    return kind.boss || kind.strata >= 7 ? 0 : 20 + 10 * (level - 1);
+}
+
 void DisciplineHits::update_presence(World& world) {
     const Rules* rules = world.rules();
     Player* player = world.player();
@@ -778,8 +876,13 @@ void DisciplineHits::update_presence(World& world) {
         if (Character* c = character_of(world, id)) {
             c->presence_penalty = 0;
             c->presence_benefit = 0;
+            c->presence_pace = 1.0f;
         }
     };
+    const EntityId me = presence_beyond && player ? player->id() : kNoEntity;
+    if (me == kNoEntity || std::ranges::none_of(bearers, [&](const Bearer& b) { return b.id == me; })) {
+        swayed_.clear();
+    }
     if (bearers.empty()) {
         if (!presence_on_) {
             return;
@@ -790,6 +893,7 @@ void DisciplineHits::update_presence(World& world) {
         presence_on_ = false;
         for (std::size_t i = hits_.size(); i-- > 0;) {
             if (hits_[i].aura) {
+                unmark(hits_[i].target);
                 end(world, i, false);
             }
         }
@@ -860,7 +964,10 @@ void DisciplineHits::update_presence(World& world) {
                                        [&](const DisciplineHit& h) { return h.aura && h.target == id; });
         // Its hit stays while the bearer it came from is in reach of it.
         const bool holds = held != hits_.end() && std::any_of(bearers.begin(), bearers.end(), [&](const Bearer& b) {
-            return b.id == held->caster && b.power && away(o, b.at) <= b.power->range;
+            // (OpenBL's: one put to flight by it, which has a time, runs on out of reach.)
+            return b.id == held->caster && b.power &&
+                   (away(o, b.at) <= b.power->range ||
+                    (held->until >= 0 && formats::iequals(held->schedule, "SCHED_TROIKA_D_AFRAID")));
         });
         if (held != hits_.end() && !holds) {
             end(world, static_cast<std::size_t>(held - hits_.begin()), false);
@@ -869,9 +976,22 @@ void DisciplineHits::update_presence(World& world) {
             for (const Bearer& b : bearers) {
                 if (b.id != id && b.power && away(o, b.at) <= b.power->range && !friends(id, b.id) &&
                     in_sight(world, b.id, id)) {
-                    land(world, *b.power, b.id, id, false);
+                    if (b.id == me) {
+                        sway(world, *b.power, b.id, id, false);
+                    } else {
+                        land(world, *b.power, b.id, id, false);
+                    }
                     break;
                 }
+            }
+        } else if (held->caster == me && held->schedule.empty()) {
+            const auto mine = std::ranges::find_if(bearers, [&](const Bearer& b) { return b.id == me; });
+            sway(world, *mine->power, me, id, true);
+        }
+        c->presence_pace = 1.0f;
+        for (const DisciplineHit& h : hits_) {
+            if (h.aura && h.target == id && h.caster == me && !is_player) {
+                c->presence_pace += 0.1f * static_cast<float>(presence_weight(h));
             }
         }
         // The numbers, strictly within the effect radius: the highest level

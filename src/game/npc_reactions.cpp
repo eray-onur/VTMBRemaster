@@ -46,6 +46,8 @@ constexpr float kTurnRate = 360.0f;
 constexpr float kCowerSeconds = 20.0f; // m_flCriminalWitnessedTimer: 20 s.
 constexpr float kSuspicionSeconds = 10.0f;
 constexpr float kSuspicionReach = 96.0f;
+constexpr float kAwedSeconds = 10.0f;  // A petty crime looked past, or not, for so long.
+constexpr float kWatchTurn = 150.0f;   // Degrees a second, turning to watch the player.
 constexpr float kZoneLookSeconds = 4.0f;
 constexpr float kZoneReach = 48.0f, kZoneReturnReach = 24.0f;
 // The sound schedules' numbers (SCHED_TROIKA_ALERT_STEP_TOWARDS_SOUND,
@@ -558,6 +560,48 @@ void NpcReactions::look_about(sim::World& world, NpcActions& actions, sim::Entit
     turn(world, e, n.look_yaw, dt);
 }
 
+void NpcReactions::watch(sim::World& world, sim::EntityId id, bool awed, float time, float dt) {
+    const sim::Player* p = world.player();
+    sim::Entity* e = world.entity(id);
+    const auto it = npcs_.find(id);
+    if (!p || !e || (!awed && (it == npcs_.end() || !it->second.watching))) {
+        return;
+    }
+    Npc& n = npcs_[id];
+    if (n.state != State::None) {
+        return;
+    }
+    const formats::Vec3 at = e->position(), feet = p->feet();
+    if (awed && time >= n.watch_look) {
+        n.watch_look = time + 0.5f;
+        const formats::Vec3 from{at[0], at[1], at[2] + 60.0f};
+        const sim::Trace t = world.trace(from, p->eye(), {0, 0, 0}, {0, 0, 0},
+                                         sim::contents::Solid | sim::contents::Moveable, id, p->id());
+        n.watch_sees = t.fraction >= 1.0f && !t.start_solid;
+    }
+    const bool sees = awed && n.watch_sees;
+    if (sees && !n.watching) {
+        n.watching = true;
+        n.watch_yaw = e->yaw();
+        log_.push_back(name_of(*e) + " turns to watch the player");
+    }
+    if (!n.watching) {
+        return;
+    }
+    const float want = sees ? yaw_to(at, feet) : n.watch_yaw;
+    const float off = std::remainder(want - e->yaw(), 360.0f);
+    if (sees && std::abs(off) < 15.0f) {
+        return; // Near enough: the eyes do the rest.
+    }
+    const float step = std::clamp(off, -kWatchTurn * dt, kWatchTurn * dt);
+    if (step != 0.0f) {
+        e->face(world, e->yaw() + step);
+    }
+    if (!sees && std::abs(off) < 1.0f) {
+        n.watching = false;
+    }
+}
+
 void NpcReactions::look_around(sim::World& world, NpcActions& actions, sim::EntityId id, float time,
                                std::mt19937& rng) {
     const sim::Entity* e = world.entity(id);
@@ -756,7 +800,8 @@ void NpcReactions::see_unknowns(sim::World& world, NpcActions& actions, NpcComba
             // Its first answer (0x102b1623): it lets the sighting be half
             // the time, 20 in a hundred less for each time before, never
             // with full_investigate.
-            const int chance = std::max(0, 50 - 20 * n.unknown_repeats);
+            // (*OpenBL's:* the more with the player's Presence about it.)
+            const int chance = std::min(std::max(0, 50 - 20 * n.unknown_repeats) + world.discipline_hits().presence_awe(world, id), 90);
             n.unknown_ignored =
                 e->number("full_investigate") == 0 && chance > std::uniform_int_distribution<int>(0, 99)(rng);
             n.unknown_shrugged = false;
@@ -964,6 +1009,21 @@ void NpcReactions::update(sim::World& world, NpcActions& actions, NpcCombat& com
             } else if (n.state == State::None || n.state == State::Alert || n.state == State::Investigating ||
                        n.state == State::LookAround || n.state == State::Sheltering ||
                        (n.state == State::Leaving && n.wanders)) {
+                // *OpenBL's:* with the player's Presence about it, it may
+                // look past a petty crime: rolled once for a while, not for
+                // each act (a lock being picked is one after another).
+                if (const int awe = world.discipline_hits().presence_awe(world, r.npc); awe > 0) {
+                    if (time >= n.awed_until) {
+                        n.awed_until = time + kAwedSeconds;
+                        n.awed = std::uniform_int_distribution<int>(0, 99)(rng) < awe;
+                        if (n.awed) {
+                            log_.push_back(who + " looks past it, awed (" + act + ")");
+                        }
+                    }
+                    if (n.awed) {
+                        break;
+                    }
+                }
                 begin(world, actions, r.npc, n, State::Suspicion, time);
                 log_.push_back(who + " suspects (" + act + ")");
             }
@@ -1014,7 +1074,7 @@ void NpcReactions::update(sim::World& world, NpcActions& actions, NpcCombat& com
             ++it;
             continue;
         }
-        if (combat.fighting(id) && !n.vanishes) {
+        if (combat.fighting(id) && !n.vanishes && !(afraid_ && afraid_(id))) {
             begin(world, actions, id, n, State::None, time);
             ++it;
             continue;

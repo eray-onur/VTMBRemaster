@@ -426,7 +426,26 @@ Code: `sim::DisciplineHits::update_presence` (until 2026-12-31 the player's Pres
 
 *OpenBL's:* a friend, for the hits, is a follower of the bearer (its `follower_boss`), the one the bearer follows, or one of its squad; for the numbers also an NPC whose `player_reaction` is `D_LI`. Within reach of several bearers a character is under one Presence hit, the highest level's. An enemy that leaves the radius loses the penalty at its next look; the original's keeps it until no one has Presence on ([ORIGINAL_ISSUES.md](../ORIGINAL_ISSUES.md)). When Presence ends the hits end at once, not at each victim's next look.
 
-Not built: the unsteady hands that go with it (`SetShakyHands`, `0x10053e20`, for 0.4 s: an offset to the pose's aim); the help text's "reduced rate of attack", for which no code of its own was found.
+Not built: the unsteady hands that go with it (`SetShakyHands`, `0x10053e20`, for 0.4 s: an offset to the pose's aim); the help text's "reduced rate of attack", for which no code of its own was found (OpenBL's own is below).
+
+<a id="presence-beyond"></a>
+### Presence beyond the original
+
+*OpenBL's* (agreed with the project's owner on 2027-01-02), part of the [Alternative Balancing](../UI.md#alternative-balancing) option, which is on by default. Off, all is as above.
+
+The original's Presence lowers numbers, and little of it is seen. Its data and its help text hold more than it does: a slower rate of attack that nothing carries out, a daze (`ACT_PRESENCE_DAZED`) named in every level's hits and commented out, a hit for the frightened (`Hit_Human_Afraid`, levels 4 and 5) that no table deals, and reactions that nothing reads. These rules put them to use. They are for **the player's own Presence** alone: an enemy's does what it did, and the player is never slowed, entranced or put to flight. The penalties above are unchanged. Bosses, stratum 7 and supernaturals who shrug the hit off are out of the first four.
+
+- **Slower attacks.** Whoever is under the hit waits a tenth longer a level from one shot to the next (1.1 times at level 1, 1.5 at 5), and after a blow as much of that blow's own length before the next (`Character::presence_pace`). A supernatural's weaker hit counts two levels lower, as its penalties do. The blows themselves are as quick as ever.
+- **Faltering.** Who comes within reach sways for a second in the cut daze, and who fights the player does again every 5 to 9 s. Meanwhile they begin no attack. An attack under way goes on. Not those a script, a scene, a conversation or another power holds, nor those at an interesting place, who may be sitting, lying or dancing.
+- **The trance, rolled for anew.** Somebody who fights the player is rolled for every 5 s they stay within reach, by the power's own chances (10 to 25%), not once as they come. Everybody else is rolled for once in a Presence. The trance now ends by itself after 6 to 9 s, and **any damage breaks it** at once. In the original it lasts as long as the victim is in reach.
+- **Fear**, at levels 4 and 5. By the same roll, somebody who fights the player and is not entranced may run: 10% at level 4 and 15% at 5, twice that with nobody fighting within 768 units of them, and twice again with over half their health lost. Only humans of stratum 0, and never one with a conversation (`dialogname`), in a script or a scene, or marked `is_bossmonster` or `stay_entrenched`. They run and cower for 8 s or until the Presence ends, out of its reach too, struck or not, and then take up the fight again.
+- After a trance or a fright neither comes to the same person for 5 s.
+- **Awe outside fights**, within the effect radius (512 to 1024 units). The data gives the bearer +20 in others' reaction at level 1 and 10 more with each level: taken here as a chance in a hundred, 20 to 60 (`DisciplineHits::presence_awe`).
+  - A cop who would confront the player over a petty crime (an act of level 1 or 2, such as a lock picked) looks past it by that chance, rolled once for 10 s. Worse crimes, and what the Masquerade forbids, are answered as ever.
+  - One who [sees something far off](reactions.md#an-unknown-seen) lets it be the more often, by as many points (90 at most; never one with `full_investigate`).
+  - Idle passers-by (`npc_VPedestrian`, `npc_VDialogPedestrian`) with the player in clear sight turn to watch them, and back once it is over; not those with a conversation (`dialogname`), who stay as their map has placed them. The eyes of everybody else near, walking or standing, go to the player while they are ahead of them. Not while Obfuscate hides the player.
+
+Code: `DisciplineHits::sway`, `presence_awe` (`src/sim/discipline_targets.cpp`); `DisciplineVictims::afraid`, `falter`; `NpcCombat::falter`; `NpcReactions::watch`. Tests: `tests/test_presence.cpp`.
 
 <a id="knocked-back"></a>
 ## Hits that jerk and knock back

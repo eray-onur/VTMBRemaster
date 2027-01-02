@@ -554,6 +554,9 @@ public:
     // and Ranged_Combat take the benefit less the penalty (0x101e589d).
     // DisciplineHits::update_presence keeps them.
     int presence_penalty = 0, presence_benefit = 0;
+    // *OpenBL's:* how much longer it takes between its attacks under the
+    // player's Presence: 1.1 at level 1 to 1.5 at 5 (DisciplineHits::presence_beyond).
+    float presence_pace = 1.0f;
     // What the trigger_stealth_mod volumes it stands in give its sneaking
     // (CBaseCombatCharacter's m_nStealthBonus, +0x1084: each one's
     // "stealth_modifier" added as it comes in, 0x1032f930, and taken as it
