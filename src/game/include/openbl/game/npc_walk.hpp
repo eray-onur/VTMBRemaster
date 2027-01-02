@@ -126,6 +126,18 @@ formats::Vec3 npc_stands(const sim::World& world, const sim::Entity& e);
 const sim::Entity* npc_standing_at(const sim::World& world, const sim::Entity& e, const formats::Vec3& at,
                                    float pad = 0.0f);
 
+// Who holds it up on its way to `target`: the first character its hull
+// meets within 64 units on it, or with nobody there one it stands against
+// (within 8 units of its hull); null: the world.
+const sim::Entity* npc_held_by(const sim::World& world, const sim::Entity& e, const formats::Vec3& target);
+
+// Whether one that goes through `pass.through` is done with it: they are
+// gone, 8 units clear of it, or it is `until`. Then it goes through nobody.
+bool npc_through(const sim::World& world, const sim::Entity& e, NpcPass& pass, float time, float until);
+
+// How long it goes through someone at most.
+constexpr float kNpcThroughSeconds = 6.0f;
+
 // Turns it towards `yaw` at the walkers' rate (or `turn_rate` degrees a
 // second); true once it faces it.
 bool npc_turn_to(sim::World& world, sim::Entity& e, float yaw, float dt, float turn_rate = 0.0f);

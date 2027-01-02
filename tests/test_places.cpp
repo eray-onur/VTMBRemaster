@@ -1374,6 +1374,38 @@ TEST_CASE("Walkers integration: a sign stops nobody who walks, a walker slides a
     }
 }
 
+TEST_CASE("Interesting places integration: Andrei's szlachta go about the warrens' places") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const sim::Rules rules = sim::Rules::load(fs);
+    PlacesRun m(fs, rules, "hw_warrens_1");
+    std::map<sim::EntityId, formats::Vec3> from;
+    for (const sim::EntityId id : m.world.find_by_class("npc_VTzimisceRunner")) {
+        const sim::Entity* e = m.world.entity(id);
+        if (e && !e->hidden() && e->number("use_interesting") != 0) {
+            from[id] = e->position();
+        }
+    }
+    REQUIRE(from.size() >= 4);
+    std::map<sim::EntityId, float> furthest;
+    for (int i = 0; i < 60; ++i) {
+        m.run(0.5f);
+        for (const auto& [id, at] : from) {
+            const formats::Vec3 p = m.world.entity(id)->position();
+            furthest[id] = std::max(furthest[id], std::hypot(p[0] - at[0], p[1] - at[1]));
+        }
+    }
+    int roam = 0;
+    for (const auto& [id, far] : furthest) {
+        roam += far > 64.0f;
+    }
+    CHECK(roam * 2 > static_cast<int>(from.size()));
+}
+
 TEST_CASE("Interesting places integration: a place someone stands on is left out while another is to be had") {
     const auto dir = test::game_dir();
     if (!dir) {

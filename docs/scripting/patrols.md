@@ -52,7 +52,8 @@ So the order matters: Setup, then Follow. Follow then Setup leaves a path withou
 ## Where OpenBL differs
 
 - It turns at 360 degrees a second, as OpenBL's other walkers do.
-- A point no way leads to (or one it cannot get on towards for 3 seconds): the NPC stands and tries again every 2 seconds. The original's failure schedule is not read.
+- A point no way leads to (or one it cannot get on towards for 3 seconds): the NPC stands and tries again every 2 seconds. In the original the way is asked for at `0x102aa640`, the task fails (failure 12), the patrol schedules name no schedule for a failure, and the same one begins again about a second later, for ever: only `TASK_NEXT_PATROL_POINT` (`0x102aa9e0`) moves the path on.
+- *OpenBL's* (since 2027-01-02): a point that no link of the graph leads to from where the NPC stands (`NavGraph::reaches`), on a path of more than one, is passed over for the next. `hw_netcafe_1`'s `BobInTheRafters` is sent to eight points, and his third, `a3`, lies under a fallen bed, 15 units high where he is 24; he stood before it for good. A door or someone in the way does not count: such a point is waited for. Test: "Patrols integration: a point no link of the graph leads to is passed over" in `tests/test_patrols.cpp`.
 - Weapon gaits (`ACT_WALK_<weapon>`, the relaxed runs) are not picked.
 - A walking NPC keeps the lighting of where it stood at the map's start.
 

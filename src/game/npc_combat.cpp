@@ -81,6 +81,8 @@ constexpr float kBlockedHold = 1.5f, kBlockedExtended = 2.5f;
 constexpr float kFreeKnowledge = 2.5f, kDiscard = 60.0f, kKnownReach = 24.0f;
 constexpr float kLookMin = 3.0f, kLookRandom = 3.0f, kWaitMin = 10.0f, kWaitRandom = 20.0f;
 constexpr float kStuck = 1.5f;  // Seconds without moving: the way is looked for again.
+constexpr float kGotOn = 24.0f; // Units a run has to get it on in that time.
+constexpr float kStillRuns = 0.25f; // Seconds after its last step that it still counts as running.
 constexpr float kStall = 4.0f;  // Seconds without moving on a hunt's chase (a door takes a while): it hunts where it stands.
 constexpr float kReplan = 5.0f; // Seconds a way is kept while it makes progress (looked for sooner, the start node
                                 // found nearest can change with each step, and the NPC turn back and forth).
@@ -2091,8 +2093,29 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
             f.stood = at;
             f.moved_at = time;
         }
-        const bool stuck = time - f.moved_at > kStuck;
-        if (!sees && f.hunt == Fighter::Hunt::Chase && time - f.moved_at > kStall) {
+        // Running on the spot is no progress either: stepping aside before
+        // one in its way and sliding back, for ever. Held up so by another
+        // NPC it goes through them, as the other walkers that get on all
+        // the same (NpcWalk::reroute, OpenBL's), but where they stand at
+        // what it runs to.
+        npc_through(world, *e, f.pass, time, f.through_until);
+        const bool running = time - f.ran_at < kStillRuns;
+        bool held = running && time - f.got_on_at > kStuck;
+        if (held && f.pass.through == sim::kNoEntity) {
+            const sim::Entity* by = npc_held_by(world, *e, f.goal);
+            const formats::Vec3 to = sees ? target : f.known;
+            const float wide = by ? sim::npc_hull(*e).maxs[0] + sim::npc_hull(*by).maxs[0] : 0.0f;
+            if (by && by->id() != foe.id() && !(world.player() && world.player()->id() == by->id()) &&
+                (std::abs(to[0] - by->position()[0]) >= wide || std::abs(to[1] - by->position()[1]) >= wide)) {
+                f.pass.through = by->id();
+                f.through_until = time + kNpcThroughSeconds;
+                f.got_on_at = time;
+                held = false;
+            }
+        }
+        const bool stuck = held || time - f.moved_at > kStuck;
+        if (!sees && f.hunt == Fighter::Hunt::Chase &&
+            (time - f.moved_at > kStall || (running && time - f.got_on_at > kStall))) {
             f.known = at;
         }
         const formats::Vec3 aim = sees ? target : f.known;
@@ -2342,6 +2365,9 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
                 f.next_plan = time + kReplan;
                 f.planned = aim;
                 f.moved_at = time;
+                if (held) {
+                    f.got_on_at = time;
+                }
             }
             for (int tries = 0; tries < kLinkTries; ++tries) {
                 // (By a node it goes to the node itself, unless the next one
@@ -2472,11 +2498,28 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
                 actions.loop(world, id, move, time);
             }
             const float speed = std::max(actions.ground_speed(world, id, move), 20.0f);
-            const float step = std::min(speed * dt, distance - reach);
+            // (Nor past a node it has to come by. Until 2027-01-02 a step
+            // longer than the way left to one went over it, the next one
+            // back, and so on for good, moving all the while and so never
+            // stuck: at 30 frames a second a szlachta's step is 14 units,
+            // a running man's 6, and a node is come by within 2.)
+            const float step = std::min({speed * dt, distance - reach, f.path.empty() ? distance : ahead});
             // Arriving, it stands ready a moment before its first swing.
             f.next_attack = std::max(f.next_attack, time + std::uniform_real_distribution<float>(0.5f, 1.0f)(rng));
+            if (time - f.ran_at >= kStillRuns || std::hypot(at[0] - f.got_on[0], at[1] - f.got_on[1]) > kGotOn) {
+                f.got_on = at;
+                f.got_on_at = time;
+            }
+            f.ran_at = time;
             if (step > 0.0f && std::abs(off) < 90.0f) {
-                walk(world, *e, dx / ahead * step, dy / ahead * step);
+                f.pass.met = false;
+                npc_step(world, *e, dx / ahead * step, dy / ahead * step, true, &f.pass);
+                if (f.pass.met) {
+                    f.pass_until = time + 1.0f;
+                } else if (time >= f.pass_until) {
+                    f.pass.whom = sim::kNoEntity;
+                    f.pass.way = f.pass.turned = 0;
+                }
             }
             continue;
         }

@@ -191,3 +191,40 @@ TEST_CASE("Patrols integration: the Santa Monica cop walks his beat") {
     CHECK_FALSE(patrols.driving(cop));
     CHECK_FALSE(actions.playing(cop));
 }
+
+TEST_CASE("Patrols integration: a point no link of the graph leads to is passed over") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    // The net cafe's szlachta at the foot of his drop, sent about the
+    // basement by the map: his third point lies under a fallen bed, where
+    // his hull does not fit.
+    const vfs::GameFileSystem fs(*dir);
+    game::Session session(fs, {"Gangrel", false, [](std::string_view) {}, {}});
+    session.start("hw_netcafe_1");
+    sim::World& world = session.world();
+    const sim::EntityId bob = world.find_by_name("BobInTheRafters").front();
+    world.entity(bob)->place(world, {604, 1445, -180}, 12);
+    world.fire_input(bob, "ScriptUnhide", "", sim::kNoEntity, sim::kNoEntity);
+    world.fire_input(bob, "SetupPatrolType", "0 0 FOLLOW_PATROL_PATH", sim::kNoEntity, sim::kNoEntity);
+    world.fire_input(bob, "FollowPatrolPath", "a1 a2 a3 a4 a5 a6 a7 a8", sim::kNoEntity, sim::kNoEntity);
+    REQUIRE(npc_of(world, bob).patrol());
+    REQUIRE(npc_of(world, bob).patrol()->points.size() == 8);
+    const formats::Vec3 a8 = world.entity(npc_of(world, bob).patrol()->points[7])->position();
+    game::NpcActions actions(fs);
+    const auto graph = game::NavGraph::load(fs, "hw_netcafe_1");
+    REQUIRE(graph);
+    game::NpcPatrols patrols;
+    patrols.reset(&*graph);
+    for (float t = 0; t < 30 && npc_of(world, bob).patrol(); t += 1.0f / 30.0f) {
+        world.advance(1.0 / 30.0);
+        patrols.update(world, actions, t, 1.0f / 30.0f, [&](sim::EntityId id) {
+            return id == bob ? game::NpcOwner::Patrolling : game::NpcOwner::Scripted;
+        });
+        actions.update(world, t);
+    }
+    CHECK_FALSE(npc_of(world, bob).patrol()); // Walked to its end.
+    const formats::Vec3 p = world.entity(bob)->position();
+    CHECK(std::hypot(p[0] - a8[0], p[1] - a8[1]) < 48.0f);
+}

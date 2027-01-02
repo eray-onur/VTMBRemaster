@@ -26,6 +26,13 @@ float uniform(std::mt19937& rng, float lo, float hi) {
     return lo + (hi - lo) * std::uniform_real_distribution<float>(0.0f, 1.0f)(rng);
 }
 
+// Andrei's creations: about the map's places as anyone, but with no stances
+// of a disposition, no floats and no followers' ways (disposition_idle_class).
+bool tzimisce_creation(std::string_view classname) {
+    return sim::tzimisce_runner_class(classname) || sim::tzimisce_creation_class(classname) ||
+           sim::tzimisce_headclaw_class(classname);
+}
+
 // An activity that is the NPC's own standing about: nothing of the place's
 // to play.
 bool own_idle(std::string_view activity) {
@@ -423,6 +430,8 @@ void NpcPlaces::update(sim::World& world, NpcActions& actions, float time, float
         // docs/scripting/zombies.md#the-gates) and the rats (theirs,
         // SCHED_VSCURRYING_...; docs/scripting/animals.md#interesting-places),
         // and the dogs (theirs, SCHED_VDOG_...; docs/scripting/animals.md#the-dog).
+        // The three Tzimisce creations' SelectSchedule (0x103bb7c0, 0x103c1610,
+        // 0x103c3310) leaves their idle to the troika's as well.
         const bool zombie = e && sim::zombie_class(e->classname());
         const bool rat = e && sim::scurrying_class(e->classname());
         // (A patrol's stop, whatever its use_interesting.)
@@ -431,7 +440,8 @@ void NpcPlaces::update(sim::World& world, NpcActions& actions, float time, float
         const sim::Character* alive = e ? world.character(id) : nullptr;
         const bool wants = e && !e->removed() && !(alive && sim::dead(*alive)) &&
                            (on_stop || (e->number("use_interesting") != 0 &&
-                                         (disposition_idle_class(e->classname()) || zombie || rat || sim::dog(*e))));
+                                         (disposition_idle_class(e->classname()) || tzimisce_creation(e->classname()) ||
+                                          zombie || rat || sim::dog(*e))));
         // Whether a blow would be its death there, as it stands once this
         // update is done with it.
         struct ArmAfter {

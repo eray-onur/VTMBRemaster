@@ -131,4 +131,5 @@ In the fight a blow counts toward his share and does its damage, except the one 
 
 ## Not built
 
-- The runners in the original's other maps (`hw_netcafe_1`, the warrens, `hw_jewelry_1`) are not yet watched in the program.
+- The runners in the original's other maps (`hw_netcafe_1`, the warrens, `hw_jewelry_1`) are not yet watched in the program. In runs of the game's logic without it (2027-01-02) those of the warrens go about the map's [interesting places](interesting_places.md#where-openbl-differs) and those of the net café walk their patrols.
+- The one of `hw_netcafe_1`'s editing room (`BobDeathInEditing`, `tzim3_test.mdl`) has no walk: that model holds a single sequence, `scripted_running_attack`. Sent along a path he slides in a still pose. The data's; left as it is.

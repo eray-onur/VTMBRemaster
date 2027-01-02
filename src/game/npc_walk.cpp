@@ -63,7 +63,7 @@ constexpr float kAvoidSeconds = 30.0f;
 constexpr std::size_t kOtherWays = 3;
 // One that goes through whoever holds it up: until it is this far clear
 // of them, for this long at most.
-constexpr float kThroughClear = 8.0f, kThroughSeconds = 6.0f;
+constexpr float kThroughClear = 8.0f;
 // A goal that was straight ahead and is so no more is taken for it again
 // only from this much nearer (OpenBL's). Until 2026-12-30 it was as soon as
 // NavGraph::clear said so, which near a goal that lies in something (a bus
@@ -183,6 +183,30 @@ const sim::Entity* npc_standing_at(const sim::World& world, const sim::Entity& e
     return std::abs(npc_stands(world, *by)[2] - at[2]) <= kOver ? by : nullptr;
 }
 
+const sim::Entity* npc_held_by(const sim::World& world, const sim::Entity& e, const formats::Vec3& target) {
+    const formats::Vec3 at = e.position();
+    const sim::NpcHull hull = sim::npc_hull(e);
+    const float dx = target[0] - at[0], dy = target[1] - at[1];
+    const float length = std::max(std::hypot(dx, dy), 1e-3f), far = std::min(length, 64.0f);
+    const sim::Trace held =
+        world.trace({at[0], at[1], at[2] + 1.0f}, {at[0] + dx / length * far, at[1] + dy / length * far, at[2] + 1.0f},
+                    hull.mins, hull.maxs, sim::contents::Monster, e.id());
+    if ((held.start_solid || held.fraction < 1.0f) && held.entity >= 0) {
+        return world.entity(static_cast<sim::EntityId>(held.entity));
+    }
+    return npc_standing_at(world, e, at, kBeside);
+}
+
+bool npc_through(const sim::World& world, const sim::Entity& e, NpcPass& pass, float time, float until) {
+    if (pass.through != sim::kNoEntity) {
+        const sim::Entity* other = world.entity(pass.through);
+        if (!other || other->removed() || time >= until || hulls_apart(e, *other) >= kThroughClear) {
+            pass.through = sim::kNoEntity;
+        }
+    }
+    return pass.through == sim::kNoEntity;
+}
+
 std::optional<bool> npc_walk_to(sim::World& world, NpcActions& actions, const NavGraph* graph, sim::Entity& e,
                                 NpcWalk& w, const formats::Vec3& goal, std::string_view activity, float reach,
                                 float time, float dt) {
@@ -201,12 +225,7 @@ std::optional<bool> npc_walk_to(sim::World& world, NpcActions& actions, const Na
         return true;
     };
     // Whom it goes through, until it is clear of them.
-    if (w.pass.through != sim::kNoEntity) {
-        const sim::Entity* other = world.entity(w.pass.through);
-        if (!other || other->removed() || time >= w.through_until || hulls_apart(e, *other) >= kThroughClear) {
-            w.pass.through = sim::kNoEntity;
-        }
-    }
+    npc_through(world, e, w.pass, time, w.through_until);
     if (distance <= reach + 0.5f) {
         return there();
     }
@@ -433,18 +452,7 @@ std::optional<bool> npc_walk_to(sim::World& world, NpcActions& actions, const Na
         // (within 8 units of its hull: stepping round them has brought it
         // up against a wall or into a corner beside them). Nobody: the
         // world.
-        const auto holder = [&]() -> const sim::Entity* {
-            const sim::NpcHull hull = sim::npc_hull(e);
-            const float tx = target[0] - now[0], ty = target[1] - now[1];
-            const float length = std::max(std::hypot(tx, ty), 1e-3f), far = std::min(length, 64.0f);
-            const sim::Trace held = world.trace({now[0], now[1], now[2] + 1.0f},
-                                                {now[0] + tx / length * far, now[1] + ty / length * far, now[2] + 1.0f},
-                                                hull.mins, hull.maxs, sim::contents::Monster, e.id());
-            if ((held.start_solid || held.fraction < 1.0f) && held.entity >= 0) {
-                return world.entity(static_cast<sim::EntityId>(held.entity));
-            }
-            return npc_standing_at(world, e, now, kBeside);
-        };
+        const auto holder = [&] { return npc_held_by(world, e, target); };
         // Whether one stands where it is going: its hull at the goal would
         // be in theirs.
         const auto on_goal = [&](const sim::Entity& by) {
@@ -548,7 +556,7 @@ std::optional<bool> npc_walk_to(sim::World& world, NpcActions& actions, const Na
                 if (npc && !w.pass.through_all && w.pass.through == sim::kNoEntity) {
                     if (!on_goal(*by)) {
                         w.pass.through = by->id();
-                        w.through_until = time + kThroughSeconds;
+                        w.through_until = time + kNpcThroughSeconds;
                         ++w.throughs;
                         // (Its next step not getting it on, a way round
                         // what else holds it is looked for at once.)

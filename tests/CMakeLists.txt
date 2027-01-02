@@ -107,6 +107,7 @@ add_executable(openbl_tests
     test_script_files.cpp
     test_player_commands.cpp
     test_sim.cpp
+    test_chase.cpp
     test_sound.cpp
     test_dsp.cpp
     test_room_audio.cpp

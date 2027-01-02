@@ -149,6 +149,29 @@ void NpcPatrols::update(sim::World& world, NpcActions& actions, float time, floa
                 log_.push_back(name_of(*npc) + " can't reach patrol point " + std::string(point->value("Group")));
             }
             w.driving = false;
+            // *OpenBL's:* a point the graph has no links to from here is
+            // passed over, for the next of its path. The original fails
+            // the schedule (the way asked for at 0x102aa640, its failure 12)
+            // and asks again about a second later, for ever: the net
+            // café's szlachta stood by the fallen bed that his third point
+            // lies under, 15 units high where he is 24, with five points to
+            // go. (A door or someone in the way leaves the links be:
+            // that point is waited for.)
+            NavGraph::NearNodes near;
+            if (graph_ && patrol.points.size() > 1 &&
+                !graph_->reaches(world, id, npc->position(), point->position(), near) &&
+                graph_->nearest_node(world, id, npc->position()) &&
+                !NavGraph::clear(world, id, npc->position(), point->position())) {
+                npc->advance_patrol();
+                w.walk = {};
+                if (!npc->patrol()) {
+                    actions.stop(world, id);
+                    walkers_.erase(id);
+                    log_.push_back(name_of(*npc) + " finished its patrol");
+                    continue;
+                }
+                roll(world, *npc, w);
+            }
             w.retry_at = time + 2.0f;
             continue;
         }

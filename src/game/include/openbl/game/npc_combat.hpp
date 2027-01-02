@@ -875,6 +875,12 @@ private:
         Occluded occluded;
         formats::Vec3 stood{}; // Its progress: where it last moved from, and when.
         float moved_at = 0;
+        // Whether its run gets it on: when it last ran, and where and since
+        // when it has been within kGotOn units of one spot. And whom it
+        // goes round or through (npc_walk.hpp).
+        float ran_at = -1, got_on_at = 0, pass_until = 0, through_until = 0;
+        formats::Vec3 got_on{};
+        NpcPass pass;
         formats::Vec3 planned{};              // What the way was looked for to.
         std::optional<formats::Vec3> passed;  // The way's last node passed (none: its first is ahead).
         NavGraph::Avoid avoid;                // What it found it could not walk, for a while.

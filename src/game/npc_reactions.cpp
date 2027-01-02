@@ -178,7 +178,7 @@ bool NpcReactions::go(sim::World& world, NpcActions& actions, sim::Entity& e, Np
     const float ahead = std::max(std::hypot(dx, dy), 1e-3f);
     turn(world, e, std::atan2(dy, dx) * kDegrees, dt);
     const float speed = std::max(actions.ground_speed(world, e.id(), move), 20.0f);
-    const float step = std::min(speed * dt, distance - reach);
+    const float step = std::min({speed * dt, distance - reach, ahead}); // (Nor past a node on its way.)
     if (step > 0.0f && std::abs(std::remainder(std::atan2(dy, dx) * kDegrees - e.yaw(), 360.0f)) < 90.0f) {
         npc_step(world, e, dx / ahead * step, dy / ahead * step);
     }
